@@ -16,16 +16,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -34,18 +38,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableRestaurant
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +77,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,12 +92,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+private data class Tab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
 
 // Define las pestañas de reservas en red, gestión local y perfil.
 private val tabs = listOf(
+    Tab("inicio", "Inicio", Icons.Default.Home),
+    Tab("salas", "Salas", Icons.Default.TableRestaurant),
     Tab("reservas", "Reservas", Icons.Default.Edit),
-    Tab("salas", "Salas locales", Icons.Default.TableRestaurant),
     Tab("perfil", "Perfil", Icons.Default.Person)
 )
 
@@ -119,7 +136,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
 
     Scaffold(
         topBar = {
-            CenterAlignedTopAppBar(title = { Text(title) })
+            if (route != "inicio") CenterAlignedTopAppBar(title = { Text(title) })
         },
         bottomBar = {
             BoxWithConstraints {
@@ -150,16 +167,225 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
     ) { padding ->
         NavHost(
             navController = nav,
-            startDestination = "reservas",
+            startDestination = "inicio",
             modifier = Modifier.padding(padding),
             enterTransition = { fadeIn() },
             exitTransition = { fadeOut() }
         ) {
+            composable("inicio") {
+                InicioScreen(
+                    vm = vm,
+                    navegar = { destino ->
+                        nav.navigate(destino) {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                )
+            }
             composable("reservas") { ReservasScreen(vm) }
             composable("salas") { CatalogoSalasScreen(vm) }
             composable("perfil") { ProfileScreen(vm, onLogout) }
             composable("cuentas") {
                 if (rol == RolRed.INSPECTOR) CuentasScreen(vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
+    val nombre by vm.userName.collectAsStateWithLifecycle()
+    val rol by vm.rolRed.collectAsStateWithLifecycle()
+    val salasLocales by vm.salas.collectAsStateWithLifecycle()
+    val solicitudesLocales by vm.solicitudes.collectAsStateWithLifecycle()
+    val rut by vm.userRut.collectAsStateWithLifecycle()
+    val token = remember(rut) { vm.tokenReservas() }
+    val ahora by observarHoraReservas()
+    val hoy = ahora.toLocalDate().toString()
+    val horaActual = ahora.toLocalTime().toString().take(5)
+    var salasRed by remember { mutableStateOf(emptyList<SalaRemota>()) }
+    var reservasRed by remember { mutableStateOf(emptyList<ReservaRemota>()) }
+    var busqueda by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(rut) {
+        vm.sincronizarSalasDesdeNube { }
+        try {
+            if (token != null) vm.actualizarRol(vm.consultarRol(token))
+            salasRed = RedApi.salas()
+            reservasRed = RedApi.reservas(token)
+        } catch (_: Exception) {
+            salasRed = emptyList()
+            reservasRed = emptyList()
+        }
+    }
+
+    val salasInicio = if (salasRed.isNotEmpty()) {
+        salasRed.filter {
+            busqueda.isBlank() || it.nombre.contains(busqueda, ignoreCase = true) ||
+                it.ubicacion.contains(busqueda, ignoreCase = true)
+        }.map { sala ->
+            val local = salasLocales.firstOrNull { it.nombre.equals(sala.nombre, ignoreCase = true) }
+            SalaInicioItem(sala.id, sala.nombre, sala.capacidad, sala.ubicacion, sala.id, local?.id)
+        }
+    } else {
+        salasLocales.filter {
+            busqueda.isBlank() || it.nombre.contains(busqueda, ignoreCase = true) ||
+                it.ubicacion.contains(busqueda, ignoreCase = true)
+        }.map { SalaInicioItem(it.id.toString(), it.nombre, it.capacidad, it.ubicacion, null, it.id) }
+    }
+    val reservasDeHoy = reservasRed.filter { it.fecha == hoy }.sortedBy { it.inicio }
+    val tarjetasSalas = salasInicio.map { sala ->
+        val ocupada = if (sala.idRed != null) {
+            reservasRed.any {
+                it.aprobada && it.salaId == sala.idRed && it.fecha == hoy &&
+                    horaActual >= it.inicio && horaActual < it.fin
+            }
+        } else {
+            val local = salasLocales.firstOrNull { it.id == sala.idLocal }
+            local != null && estadoSalaLocal(
+                solicitudesLocales.filter { it.salaId == local.id }, ahora, local.restablecidaEn
+            ) == EstadoSalaLocal.OCUPADA
+        }
+        SalaInicioCard(sala, ocupada)
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(R.drawable.logo_marcela_paz),
+                contentDescription = "Logo de la Escuela Escritora Marcela Paz",
+                modifier = Modifier.size(68.dp),
+                contentScale = ContentScale.Fit
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (nombre.isBlank()) "Hola" else "Hola, $nombre", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    when (rol) {
+                        RolRed.DOCENTE -> "Docente"
+                        RolRed.INSPECTOR -> "Inspector"
+                        RolRed.SIN_ROL -> "Cuenta escolar"
+                    },
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+            IconButton(onClick = {
+                vm.seleccionarCatalogo(false)
+                navegar("reservas")
+            }) {
+                Icon(Icons.Default.Notifications, contentDescription = "Ver solicitudes")
+            }
+        }
+
+        OutlinedTextField(
+            value = busqueda,
+            onValueChange = { busqueda = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("Buscar sala o ubicación...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
+        )
+
+        Button(
+            onClick = {
+                vm.seleccionarCatalogo(false)
+                navegar("reservas")
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Solicitar sala")
+        }
+
+        SeccionSalasInicio(
+            titulo = "Salas disponibles",
+            salas = tarjetasSalas.filterNot { it.ocupada },
+            mensajeVacio = if (busqueda.isBlank()) "No hay salas disponibles ahora." else "No encontré salas disponibles para esa búsqueda."
+        )
+
+        SeccionSalasInicio(
+            titulo = "Salas ocupadas",
+            salas = tarjetasSalas.filter { it.ocupada },
+            mensajeVacio = if (busqueda.isBlank()) "No hay salas ocupadas ahora." else "No encontré salas ocupadas para esa búsqueda."
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Reservas de hoy", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    vm.seleccionarCatalogo(false)
+                    navegar("reservas")
+                }) { Text("Ver todas") }
+            }
+            Text(ahora.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", java.util.Locale("es", "CL"))))
+            if (reservasDeHoy.isEmpty()) {
+                Text("No hay reservas para hoy.")
+            } else {
+                reservasDeHoy.take(3).forEach { reserva ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(reserva.sala, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("${reserva.inicio} a ${reserva.fin}")
+                            Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+private data class SalaInicioItem(
+    val key: String,
+    val nombre: String,
+    val capacidad: Int,
+    val ubicacion: String,
+    val idRed: String?,
+    val idLocal: Int?
+)
+
+private data class SalaInicioCard(
+    val sala: SalaInicioItem,
+    val ocupada: Boolean
+)
+
+@Composable
+private fun SeccionSalasInicio(
+    titulo: String,
+    salas: List<SalaInicioCard>,
+    mensajeVacio: String
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (salas.isEmpty()) {
+            Text(mensajeVacio)
+        } else {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                salas.forEach { item ->
+                    Card(
+                        modifier = Modifier.width(278.dp),
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(if (item.ocupada) "Ocupada ahora" else "Disponible", style = MaterialTheme.typography.labelLarge)
+                            Text(item.sala.nombre, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Capacidad: ${if (item.sala.capacidad > 0) "${item.sala.capacidad} personas" else "por confirmar"}")
+                        }
+                    }
+                }
             }
         }
     }

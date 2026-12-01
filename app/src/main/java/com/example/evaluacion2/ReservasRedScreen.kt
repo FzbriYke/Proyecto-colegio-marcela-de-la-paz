@@ -6,19 +6,28 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
+import java.time.LocalTime
 import androidx.compose.ui.text.input.KeyboardType
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
@@ -76,6 +85,9 @@ internal fun BotonesDecisionReserva(
 @Composable
 internal fun ReservasScreen(vm: AppViewModel) {
     val locales by vm.catalogoLocal.collectAsStateWithLifecycle()
+    LaunchedEffect(locales) {
+        if (locales) vm.sincronizarSalasDesdeNube { }
+    }
     Column(Modifier.fillMaxSize()) {
         SelectorCatalogo(locales, vm::seleccionarCatalogo)
         if (locales) SolicitudesScreen(vm) else ReservasRedScreen(vm)
@@ -106,6 +118,7 @@ private fun SelectorCatalogo(locales: Boolean, seleccionar: (Boolean) -> Unit) {
 @Composable
 internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     val rut by vm.userRut.collectAsStateWithLifecycle()
+    val nombreDocente by vm.userName.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Android 17 exige autorización para acceder a los servicios locales del emulador.
@@ -126,20 +139,15 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     var reservas by remember { mutableStateOf(emptyList<ReservaRemota>()) }
     var cargando by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var salaId by rememberSaveable { mutableStateOf("") }
-    var fechaTexto by rememberSaveable { mutableStateOf(horaEscuela().toLocalDate().toString()) }
-    val fecha = LocalDate.parse(fechaTexto)
+    var filtroSalas by rememberSaveable { mutableStateOf<EstadoSalaLocal?>(null) }
     val instante by observarHoraReservas()
     val fechaActual = instante.toLocalDate().toString()
     val horaActual = instante.toLocalTime().format(formatoHora)
-    var inicio by rememberSaveable { mutableStateOf("09:00") }
-    var fin by rememberSaveable { mutableStateOf("10:00") }
     var mostrarSala by remember { mutableStateOf(false) }
+    var mostrarFormularioReserva by remember { mutableStateOf(false) }
     var salaEditada by remember { mutableStateOf<SalaRemota?>(null) }
     var reservaEditada by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorCancelar by remember { mutableStateOf<ReservaRemota?>(null) }
-    val lista = rememberLazyListState()
-    var menu by remember { mutableStateOf(false) }
 
     // Carga los dos catálogos y conserva la sala seleccionada si sigue disponible.
     suspend fun actualizar() {
@@ -149,7 +157,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         val nuevasReservas = RedApi.reservas(token)
         salas = nuevasSalas
         reservas = nuevasReservas
-        if (salas.none { it.id == salaId }) salaId = salas.firstOrNull()?.id.orEmpty()
     }
 
     // Controla la espera y muestra los mensajes sin interrumpir la navegación.
@@ -184,35 +191,121 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         else "Disponible ahora"
 
     if (soloSalas) {
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                Text(instante.etiquetaHoraEscuela(), style = MaterialTheme.typography.labelLarge)
-                if (!accesoLocal) {
-                    Button(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
-                } else {
-                    OutlinedButton(enabled = !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
-                        Text("Actualizar")
-                    }
+        fun estadoSalaRemota(id: String): EstadoSalaLocal {
+            val bloques = reservas.asSequence()
+                .filter { it.aprobada && it.salaId == id }
+                .mapNotNull { reserva ->
+                    runCatching {
+                        val fecha = LocalDate.parse(reserva.fecha)
+                        fecha.atTime(LocalTime.parse(reserva.inicio)) to
+                            fecha.atTime(LocalTime.parse(reserva.fin))
+                    }.getOrNull()
                 }
-                if (cargando) LinearProgressIndicator(Modifier.fillMaxWidth())
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (accesoLocal && salas.isEmpty() && !cargando && error == null) Text("No hay salas en red.")
+                .toList()
+            return when {
+                bloques.any { (inicio, fin) -> instante >= inicio && instante < fin } -> EstadoSalaLocal.OCUPADA
+                bloques.isNotEmpty() && bloques.all { (_, fin) -> instante >= fin } -> EstadoSalaLocal.TERMINADA
+                else -> EstadoSalaLocal.DISPONIBLE
             }
-            items(salas, key = { it.id }) { sala ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(sala.nombre, style = MaterialTheme.typography.titleMedium)
-                        Text(if (error == null) estadoSala(sala.id) else "Estado sin verificar")
-                        Text("${sala.capacidad} personas")
-                        if (sala.ubicacion.isNotBlank()) Text(sala.ubicacion)
-                        reservas.asSequence()
-                            .filter { it.aprobada && it.salaId == sala.id &&
-                                (it.fecha > fechaActual || (it.fecha == fechaActual && it.inicio > horaActual)) }
-                            .minWithOrNull(compareBy(ReservaRemota::fecha, ReservaRemota::inicio))
-                            ?.let { Text("Próxima reserva · ${it.fecha} · ${it.inicio} a ${it.fin}") }
+        }
+
+        val salasVisibles = remember(salas, reservas, instante, filtroSalas) {
+            salas.map { sala -> sala to estadoSalaRemota(sala.id) }
+                .filter { (_, estado) -> filtroSalas == null || filtroSalas == estado }
+        }
+
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(selected = filtroSalas == null, onClick = { filtroSalas = null }, label = { Text("Todas") })
+                EstadoSalaLocal.entries.forEach { estado ->
+                    FilterChip(
+                        selected = filtroSalas == estado,
+                        onClick = { filtroSalas = estado },
+                        label = { Text(estado.filtro) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(instante.etiquetaHoraEscuela(), style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(8.dp))
+            if (!accesoLocal) {
+                Button(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
+            } else {
+                OutlinedButton(enabled = !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
+                    Text("Actualizar")
+                }
+            }
+            if (cargando) LinearProgressIndicator(Modifier.fillMaxWidth())
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+            if (salasVisibles.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (salas.isEmpty()) "No hay salas en red." else "No hay salas con este estado.",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
+                ) {
+                    items(salasVisibles, key = { (sala, _) -> sala.id }) { (sala, estado) ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.MeetingRoom,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        sala.nombre,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        if (error == null) estado.etiqueta else "Estado sin verificar",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (estado == EstadoSalaLocal.OCUPADA) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary
+                                    )
+                                    reservas.asSequence()
+                                        .filter { it.aprobada && it.salaId == sala.id &&
+                                            (it.fecha > fechaActual || (it.fecha == fechaActual && it.inicio > horaActual)) }
+                                        .minWithOrNull(compareBy(ReservaRemota::fecha, ReservaRemota::inicio))
+                                        ?.let {
+                                            Text(
+                                                "Próxima reserva · ${it.fecha} · ${it.inicio} a ${it.fin}",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    Text(
+                                        if (sala.capacidad > 0) "Capacidad: ${sala.capacidad} personas"
+                                        else "Capacidad por confirmar",
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    if (sala.ubicacion.isNotBlank()) Text(
+                                        "Ubicación: ${sala.ubicacion}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -221,7 +314,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     }
 
     LazyColumn(
-        state = lista,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -248,77 +340,21 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         item {
-            val editando = inspector && reservaEditada != null
-            val eligeHorario = docente || editando
-            val errorHorario = if (eligeHorario) errorHorarioReserva(inicio, fin) else null
-            val horarioValido = errorHorario == null
-            val salasElegibles = if (eligeHorario && horarioValido) {
-                salas.filter { sala ->
-                    reservas.none {
-                        it.aprobada && it.id != reservaEditada?.id && it.salaId == sala.id && it.fecha == fechaTexto &&
-                            inicio < it.fin && fin > it.inicio
-                    }
-                }
-            } else salas
-            val seleccionada = salasElegibles.firstOrNull { it.id == salaId }
-            Text(
-                when {
-                    editando -> "Editar reserva"
-                    docente -> "Solicitar clase"
-                    else -> "Consultar salas"
-                },
-                style = MaterialTheme.typography.titleLarge
-            )
-            Box {
-                OutlinedButton(enabled = salasElegibles.isNotEmpty() && !cargando, onClick = { menu = true }) {
-                    Text(seleccionada?.nombre ?: if (salasElegibles.isEmpty()) {
-                        "Sin salas disponibles"
-                    } else {
-                        "Elige una sala disponible"
-                    })
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    salasElegibles.forEach { sala ->
-                        DropdownMenuItem(
-                            text = { Text("${sala.nombre} · ${estadoSala(sala.id)}") },
-                            onClick = {
-                                salaId = sala.id
-                                menu = false
-                            }
-                        )
-                    }
+            Text("Reservas", style = MaterialTheme.typography.titleLarge)
+            if (docente) {
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    enabled = accesoLocal && salas.isNotEmpty() && !cargando,
+                    onClick = { reservaEditada = null; mostrarFormularioReserva = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Solicitar sala")
                 }
             }
-            if (seleccionada != null && accesoLocal && !cargando && error == null) {
-                Text(estadoSala(seleccionada.id), style = MaterialTheme.typography.labelLarge)
-            }
-            if (inspector && seleccionada != null) {
-                TextButton(enabled = !cargando, onClick = {
-                    salaEditada = seleccionada
-                    mostrarSala = true
-                }) { Text("Modificar sala") }
-            }
-            OutlinedButton(onClick = {
-                DatePickerDialog(context, { _, y, m, d -> fechaTexto = LocalDate.of(y, m + 1, d).toString() },
-                    fecha.year, fecha.monthValue - 1, fecha.dayOfMonth).show()
-            }) { Text("Fecha · $fechaTexto") }
-            Text(instante.etiquetaHoraEscuela(), style = MaterialTheme.typography.labelMedium)
-            if (eligeHorario) {
-                CamposHoraReserva(inicio, fin, { inicio = it }, { fin = it })
-                if (errorHorario != null) Text(errorHorario, color = MaterialTheme.colorScheme.error)
-            }
-            if (eligeHorario) Button(enabled = accesoLocal && token != null && seleccionada != null && horarioValido && !cargando, onClick = {
-                scope.launch {
-                    ejecutar {
-                        val id = reservaEditada?.id?.takeIf { editando }
-                        RedApi.reservar(checkNotNull(seleccionada).id, fechaTexto, inicio, fin, checkNotNull(token), id)
-                        reservaEditada = null
-                        actualizar()
-                    }
-                }
-            }) { Text(if (editando) "Guardar cambios" else "Enviar solicitud") }
-            if (editando) TextButton(enabled = !cargando, onClick = { reservaEditada = null }) {
-                Text("Descartar cambios")
+            if (docente && salas.isEmpty() && !cargando && error == null) {
+                Text("No hay salas disponibles en la nube.")
             }
         }
         item { Text("Reservas registradas", style = MaterialTheme.typography.titleLarge) }
@@ -334,6 +370,12 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 Column(Modifier.padding(14.dp)) {
                     Text(reserva.sala, style = MaterialTheme.typography.titleMedium)
                     Text("${reserva.fecha} · ${reserva.inicio} a ${reserva.fin}")
+                    val nombreVisible = reserva.docenteNombre.ifBlank { if (reserva.propia) nombreDocente else "" }
+                    val rutVisible = reserva.docenteRut.ifBlank { if (reserva.propia) rut else "" }
+                    if (nombreVisible.isNotBlank()) Text("Docente: $nombreVisible")
+                    if (rutVisible.isNotBlank()) {
+                        Text("RUT verificado: $rutVisible", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada))
                     if (inspector && !reserva.aprobada && !reserva.rechazada && token != null) {
                         BotonesDecisionReserva(habilitados = !cargando) { aprobar ->
@@ -348,12 +390,8 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                     }
                     if (inspector && !reserva.rechazada) TextButton(enabled = !cargando, onClick = {
                         reservaEditada = reserva
-                        salaId = reserva.salaId
-                        fechaTexto = reserva.fecha
-                        inicio = reserva.inicio
-                        fin = reserva.fin
-                        scope.launch { lista.animateScrollToItem(1) }
-                    }) { Text("Editar reserva") }
+                        mostrarFormularioReserva = true
+                    }) { Text("Editar solicitud") }
                     if (!reserva.rechazada && token != null && (inspector || (docente && reserva.propia))) {
                         TextButton(enabled = !cargando, onClick = { reservaPorCancelar = reserva }) {
                             Text("Cancelar reserva")
@@ -387,6 +425,55 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         }
     }
 
+    if (mostrarFormularioReserva && token != null &&
+        (docente || (inspector && reservaEditada != null))
+    ) {
+        SolicitarReservaRedDialog(
+            salas = salas,
+            reservas = reservas,
+            reserva = reservaEditada,
+            nombreDocente = nombreDocente,
+            rut = rut,
+            cargando = cargando,
+            onDismiss = {
+                mostrarFormularioReserva = false
+                reservaEditada = null
+            },
+            onSubmit = { solicitud, informarError ->
+                scope.launch {
+                    cargando = true
+                    error = null
+                    try {
+                        RedApi.reservar(
+                            solicitud.salaId,
+                            solicitud.fecha,
+                            solicitud.inicio,
+                            solicitud.fin,
+                            token,
+                            solicitud.docenteNombre,
+                            solicitud.docenteRut,
+                            reservaEditada?.id
+                        )
+                        actualizar()
+                        mostrarFormularioReserva = false
+                        reservaEditada = null
+                    } catch (cancelado: CancellationException) {
+                        throw cancelado
+                    } catch (fallo: ApiException) {
+                        error = fallo.message
+                        informarError(fallo.message ?: "No se pudo guardar la solicitud.")
+                    } catch (_: Exception) {
+                        val mensaje = "No se pudo guardar la solicitud. Revisa la conexión."
+                        error = mensaje
+                        informarError(mensaje)
+                    } finally {
+                        cargando = false
+                    }
+                }
+            }
+        )
+    }
+
     if (mostrarSala && inspector && token != null) {
         NuevaSalaRedDialog(salaEditada, onDismiss = { mostrarSala = false }, onSubmit = { nombre, capacidad, ubicacion ->
             mostrarSala = false
@@ -398,6 +485,140 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             }
         })
     }
+}
+
+private data class ReservaRedSolicitud(
+    val salaId: String,
+    val fecha: String,
+    val inicio: String,
+    val fin: String,
+    val docenteNombre: String,
+    val docenteRut: String
+)
+
+@Composable
+private fun SolicitarReservaRedDialog(
+    salas: List<SalaRemota>,
+    reservas: List<ReservaRemota>,
+    reserva: ReservaRemota?,
+    nombreDocente: String,
+    rut: String,
+    cargando: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (ReservaRedSolicitud, (String) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val ahora by observarHoraReservas()
+    var salaId by rememberSaveable(reserva?.id) {
+        mutableStateOf(reserva?.salaId ?: salas.firstOrNull()?.id.orEmpty())
+    }
+    var fechaTexto by rememberSaveable(reserva?.id) {
+        mutableStateOf(reserva?.fecha ?: ahora.toLocalDate().toString())
+    }
+    var inicio by rememberSaveable(reserva?.id) { mutableStateOf(reserva?.inicio ?: "08:30") }
+    var fin by rememberSaveable(reserva?.id) { mutableStateOf(reserva?.fin ?: "10:00") }
+    var menuSalas by remember { mutableStateOf(false) }
+    var errorFormulario by remember { mutableStateOf<String?>(null) }
+    val fecha = LocalDate.parse(fechaTexto)
+    val errorHorario = errorHorarioReserva(inicio, fin)
+    val salasDisponibles = if (errorHorario == null) {
+        salas.filter { sala ->
+            reservas.none {
+                it.aprobada && it.id != reserva?.id && it.salaId == sala.id && it.fecha == fechaTexto &&
+                    inicio < it.fin && fin > it.inicio
+            }
+        }
+    } else emptyList()
+    val salaSeleccionada = salasDisponibles.firstOrNull { it.id == salaId }
+        ?: salasDisponibles.firstOrNull()
+    val nombreSolicitante = reserva?.docenteNombre?.takeIf { it.isNotBlank() } ?: nombreDocente
+    val rutSolicitante = reserva?.docenteRut?.takeIf { it.isNotBlank() } ?: rut
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (reserva == null) "Solicitar sala" else "Editar solicitud") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(ahora.etiquetaHoraEscuela(), style = MaterialTheme.typography.labelMedium)
+                OutlinedButton(onClick = {
+                    DatePickerDialog(context, { _, year, month, day ->
+                        fechaTexto = LocalDate.of(year, month + 1, day).toString()
+                        errorFormulario = null
+                    }, fecha.year, fecha.monthValue - 1, fecha.dayOfMonth).show()
+                }) { Text("Fecha · $fechaTexto") }
+
+                Box(Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { menuSalas = true },
+                        enabled = salasDisponibles.isNotEmpty() && !cargando,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(salaSeleccionada?.let {
+                            "${it.nombre} · ${if (it.capacidad > 0) "${it.capacidad} personas" else "capacidad por confirmar"}"
+                        } ?: "Sin salas disponibles")
+                    }
+                    DropdownMenu(expanded = menuSalas, onDismissRequest = { menuSalas = false }) {
+                        salasDisponibles.forEach { sala ->
+                            DropdownMenuItem(
+                                text = { Text("${sala.nombre} · ${sala.capacidad} personas") },
+                                onClick = {
+                                    salaId = sala.id
+                                    menuSalas = false
+                                    errorFormulario = null
+                                }
+                            )
+                        }
+                    }
+                }
+                salaSeleccionada?.let { sala ->
+                    Text(
+                        if (sala.capacidad > 0) "Capacidad: ${sala.capacidad} personas" else "Capacidad por confirmar",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (sala.ubicacion.isNotBlank()) Text(sala.ubicacion, style = MaterialTheme.typography.bodySmall)
+                }
+
+                CamposHoraReserva(
+                    inicio,
+                    fin,
+                    { inicio = it; errorFormulario = null },
+                    { fin = it; errorFormulario = null }
+                )
+                errorHorario?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+                Text("Docente: $nombreSolicitante", style = MaterialTheme.typography.bodyMedium)
+                if (rutSolicitante.isNotBlank()) {
+                    Text("RUT verificado: $rutSolicitante", style = MaterialTheme.typography.bodySmall)
+                } else if (reserva != null) {
+                    Text("Esta solicitud antigua no tiene el RUT guardado.", style = MaterialTheme.typography.bodySmall)
+                }
+                errorFormulario?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = salaSeleccionada != null && errorHorario == null && !cargando,
+                onClick = {
+                    val selected = checkNotNull(salaSeleccionada)
+                    onSubmit(
+                        ReservaRedSolicitud(
+                            selected.id,
+                            fechaTexto,
+                            inicio,
+                            fin,
+                            nombreSolicitante,
+                            rutSolicitante
+                        ),
+                        { errorFormulario = it }
+                    )
+                }
+            ) { Text(if (reserva == null) "Enviar solicitud" else "Guardar cambios") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
 }
 
 // Pide los datos de la sala antes de enviarlos al microservicio.

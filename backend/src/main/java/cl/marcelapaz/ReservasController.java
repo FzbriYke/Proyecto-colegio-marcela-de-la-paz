@@ -24,9 +24,19 @@ import org.springframework.web.server.ResponseStatusException;
 class ReservasController {
     private static final DateTimeFormatter HORA = DateTimeFormatter.ofPattern("HH:mm");
 
-    record NuevaReserva(UUID salaId, LocalDate fecha, LocalTime inicio, LocalTime fin) {}
+    record NuevaReserva(UUID salaId, LocalDate fecha, LocalTime inicio, LocalTime fin,
+                        String docenteNombre, String docenteRut) {
+        NuevaReserva(UUID salaId, LocalDate fecha, LocalTime inicio, LocalTime fin) {
+            this(salaId, fecha, inicio, fin, "", "");
+        }
+    }
     record Sala(UUID id, String nombre) {}
-    record Reserva(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin) {}
+    record Reserva(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin,
+                   String docenteNombre, String docenteRut) {
+        Reserva(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin) {
+            this(id, salaId, sala, fecha, inicio, fin, "", "");
+        }
+    }
     // Persiste el token con la reserva. La respuesta pública omite el token.
     record Registro(Reserva reserva, UUID propietario, Boolean aprobada, Boolean rechazada) {
         boolean confirmada() {
@@ -38,7 +48,8 @@ class ReservasController {
         }
     }
     record ReservaVisible(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin,
-                          boolean propia, boolean aprobada, boolean rechazada) {}
+                          boolean propia, boolean aprobada, boolean rechazada,
+                          String docenteNombre, String docenteRut) {}
 
     private final ColeccionJson<Registro> archivo;
     private final RestClient salas;
@@ -61,8 +72,11 @@ class ReservasController {
             .filter(registro -> registro.confirmada() || inspector || registro.propietario().equals(token))
             .map(registro -> {
             var reserva = registro.reserva();
+            boolean propia = registro.propietario().equals(token);
             return new ReservaVisible(reserva.id(), reserva.salaId(), reserva.sala(), reserva.fecha(),
-                reserva.inicio(), reserva.fin(), registro.propietario().equals(token), registro.confirmada(), registro.fueRechazada());
+                reserva.inicio(), reserva.fin(), propia, registro.confirmada(),
+                registro.fueRechazada(), reserva.docenteNombre(),
+                inspector || propia ? reserva.docenteRut() : "");
         }).toList();
     }
 
@@ -85,7 +99,10 @@ class ReservasController {
         return archivo.modificar(reservas -> {
             var anterior = buscar(id, reservas);
             if (anterior.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
-            var nueva = validar(id, entrada, reservas);
+            var reservaAnterior = anterior.reserva();
+            var cambio = new NuevaReserva(entrada.salaId(), entrada.fecha(), entrada.inicio(), entrada.fin(),
+                reservaAnterior.docenteNombre(), reservaAnterior.docenteRut());
+            var nueva = validar(id, cambio, reservas);
             reservas.set(reservas.indexOf(anterior), new Registro(nueva, anterior.propietario(), anterior.confirmada(), false));
             return nueva;
         });
@@ -102,7 +119,8 @@ class ReservasController {
             if (registro.confirmada()) return null;
             var reserva = registro.reserva();
             var entrada = new NuevaReserva(reserva.salaId(), LocalDate.parse(reserva.fecha()),
-                LocalTime.parse(reserva.inicio()), LocalTime.parse(reserva.fin()));
+                LocalTime.parse(reserva.inicio()), LocalTime.parse(reserva.fin()),
+                reserva.docenteNombre(), reserva.docenteRut());
             validar(id, entrada, reservas);
             reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false));
             return null;
@@ -152,7 +170,8 @@ class ReservasController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La sala ya está reservada en ese bloque");
         }
         return new Reserva(id, sala.id(), sala.nombre(),
-            entrada.fecha().toString(), entrada.inicio().format(HORA), entrada.fin().format(HORA));
+            entrada.fecha().toString(), entrada.inicio().format(HORA), entrada.fin().format(HORA),
+            entrada.docenteNombre(), entrada.docenteRut());
     }
 
     // Exige la credencial asociada a la reserva para cancelar.

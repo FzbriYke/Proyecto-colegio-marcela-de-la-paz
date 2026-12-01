@@ -12,7 +12,19 @@ import org.json.JSONObject
 // Representa una sala obtenida del catálogo Spring Boot.
 internal data class SalaRemota(val id: String, val nombre: String, val capacidad: Int, val ubicacion: String)
 // Representa un bloque remoto y si pertenece a la cuenta actual.
-internal data class ReservaRemota(val id: String, val salaId: String, val sala: String, val fecha: String, val inicio: String, val fin: String, val propia: Boolean, val aprobada: Boolean, val rechazada: Boolean)
+internal data class ReservaRemota(
+    val id: String,
+    val salaId: String,
+    val sala: String,
+    val fecha: String,
+    val inicio: String,
+    val fin: String,
+    val propia: Boolean,
+    val aprobada: Boolean,
+    val rechazada: Boolean,
+    val docenteNombre: String,
+    val docenteRut: String
+)
 
 // Centraliza las URL y convierte las respuestas JSON en datos para Compose.
 internal enum class RolRed { DOCENTE, INSPECTOR, SIN_ROL }
@@ -50,7 +62,8 @@ internal object RedApi {
     suspend fun reservas(token: String?): List<ReservaRemota> = array(BuildConfig.RESERVAS_URL + "/api/reservas", token).map {
         ReservaRemota(it.getString("id"), it.getString("salaId"), it.getString("sala"), it.getString("fecha"),
             it.getString("inicio"), it.getString("fin"), it.getBoolean("propia"),
-            it.optBoolean("aprobada", true), it.optBoolean("rechazada"))
+            it.optBoolean("aprobada", true), it.optBoolean("rechazada"),
+            it.optString("docenteNombre", ""), it.optString("docenteRut", ""))
     }
 
     // Envía el alta o la edición con la credencial del inspector.
@@ -60,10 +73,20 @@ internal object RedApi {
             JSONObject().put("nombre", nombre).put("capacidad", capacidad).put("ubicacion", ubicacion), token)
     }
     // Envía el identificador de sala, la fecha y el bloque al servicio de reservas.
-    suspend fun reservar(salaId: String, fecha: String, inicio: String, fin: String, token: String, id: String? = null) {
+    suspend fun reservar(
+        salaId: String,
+        fecha: String,
+        inicio: String,
+        fin: String,
+        token: String,
+        docenteNombre: String,
+        docenteRut: String,
+        id: String? = null
+    ) {
         val ruta = if (id == null) "/api/reservas" else "/api/reservas/$id"
         request(BuildConfig.RESERVAS_URL + ruta, if (id == null) "POST" else "PUT",
-            JSONObject().put("salaId", salaId).put("fecha", fecha).put("inicio", inicio).put("fin", fin), token)
+            JSONObject().put("salaId", salaId).put("fecha", fecha).put("inicio", inicio).put("fin", fin)
+                .put("docenteNombre", docenteNombre).put("docenteRut", docenteRut), token)
     }
 
     suspend fun resolverReserva(id: String, aprobar: Boolean, token: String) {

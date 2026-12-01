@@ -221,6 +221,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             initialValue = emptyList()
         )
 
+    // Copia el catálogo de Neon a Room, actualiza capacidades y conserva las solicitudes locales.
+    internal fun sincronizarSalasDesdeNube(onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val remotas = RedApi.salas()
+                if (remotas.isEmpty()) {
+                    onResult("La nube no devolvió salas; no se modificó el catálogo local.")
+                    return@launch
+                }
+                db.withTransaction {
+                    val salaDao = db.salaDao()
+                    val nombresNube = remotas.map { normalizarNombreSala(it.nombre) }.toSet()
+                    remotas.forEach { remota ->
+                        val nombre = remota.nombre.trim()
+                        val existente = salaDao.findByNombre(nombre)
+                        if (existente == null) {
+                            salaDao.insert(Sala(
+                                nombre = nombre,
+                                capacidad = remota.capacidad,
+                                ubicacion = remota.ubicacion
+                            ))
+                        } else {
+                            salaDao.update(existente.copy(
+                                nombre = nombre,
+                                capacidad = remota.capacidad,
+                                ubicacion = remota.ubicacion
+                            ))
+                        }
+                    }
+                    // Retira salas que ya no están en la nube solo si no guardan solicitudes locales.
+                    salaDao.listAll().filter { normalizarNombreSala(it.nombre) !in nombresNube }
+                        .forEach { local ->
+                            if (!db.solicitudDao().tieneSolicitudes(local.id)) salaDao.delete(local)
+                        }
+                }
+                onResult(null)
+            } catch (fallo: ApiException) {
+                onResult(fallo.message ?: "No se pudieron sincronizar las salas.")
+            } catch (fallo: Exception) {
+                onResult("No se pudieron sincronizar las salas. Revisa tu conexión.")
+            }
+        }
+    }
+
+    private fun normalizarNombreSala(nombre: String): String =
+        nombre.trim().replace(Regex("\\s+"), " ").lowercase()
+
     internal fun cuentas() = db.userDao().observeAll()
 
     internal suspend fun editarCuenta(id: Int, nombre: String, correo: String): String? {

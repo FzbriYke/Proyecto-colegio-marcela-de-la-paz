@@ -124,6 +124,9 @@ interface SalaDao {
     @Query("SELECT * FROM salas ORDER BY nombre ASC")
     fun observeAll(): Flow<List<Sala>>
 
+    @Query("SELECT * FROM salas ORDER BY nombre ASC")
+    suspend fun listAll(): List<Sala>
+
     @Query("SELECT * FROM salas WHERE LOWER(nombre) = LOWER(:nombre) LIMIT 1")
     suspend fun findByNombre(nombre: String): Sala?
 }
@@ -136,6 +139,9 @@ interface SolicitudDao {
 
     @Query("SELECT * FROM solicitudes WHERE salaId = :salaId AND aprobada = 1")
     suspend fun aprobadasPorSala(salaId: Int): List<SolicitudSala>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM solicitudes WHERE salaId = :salaId)")
+    suspend fun tieneSolicitudes(salaId: Int): Boolean
 
     @Query("""
         SELECT EXISTS(SELECT 1 FROM solicitudes

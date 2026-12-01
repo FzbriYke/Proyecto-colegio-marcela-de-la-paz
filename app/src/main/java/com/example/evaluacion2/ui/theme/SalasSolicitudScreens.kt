@@ -48,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,7 @@ fun SalasScreen(vm: AppViewModel) {
     }
     var showCreateDialog by remember { mutableStateOf(false) }
     var salaEditada by remember { mutableStateOf<Sala?>(null) }
+    LaunchedEffect(Unit) { vm.sincronizarSalasDesdeNube { } }
 
     Column(
         modifier = Modifier
@@ -96,7 +98,6 @@ fun SalasScreen(vm: AppViewModel) {
             Spacer(Modifier.width(8.dp))
             Text("Crear sala")
         }
-
         Spacer(Modifier.height(16.dp))
 
         Row(
