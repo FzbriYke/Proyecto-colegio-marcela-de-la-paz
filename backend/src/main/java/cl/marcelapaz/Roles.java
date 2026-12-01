@@ -1,17 +1,13 @@
 package cl.marcelapaz;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.ArrayList;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
-import tools.jackson.databind.ObjectMapper;
 
 @Component
 class Roles {
@@ -20,10 +16,10 @@ class Roles {
 
     enum Rol { DOCENTE, INSPECTOR, SIN_ROL }
     record Permiso(String huella, Rol rol) {}
-    private final ArchivoJson<Permiso> archivo;
+    private final ColeccionJson<Permiso> archivo;
 
-    Roles(@Value("${app.data-dir}") String directorio, ObjectMapper mapper) {
-        archivo = new ArchivoJson<>(Path.of(directorio, "roles.json"), Permiso[].class, mapper);
+    Roles(Almacenes almacenes) {
+        archivo = almacenes.coleccion("roles", Permiso[].class);
     }
 
     // La asignación se hace en el servidor. La app solo presenta su credencial.
@@ -48,10 +44,11 @@ class Roles {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "El Inspector principal (" + CORREO_INSPECTOR_PRINCIPAL + ") tiene un rol permanente");
         }
-        var permisos = new ArrayList<>(archivo.leer());
-        permisos.removeIf(permiso -> huella.equals(permiso.huella()));
-        permisos.add(new Permiso(huella, rol));
-        archivo.guardar(permisos);
+        archivo.modificar(permisos -> {
+            permisos.removeIf(permiso -> huella.equals(permiso.huella()));
+            permisos.add(new Permiso(huella, rol));
+            return null;
+        });
     }
 
     synchronized Rol registrarDocente(UUID cuenta) {
@@ -60,13 +57,13 @@ class Roles {
         }
         String huella = huella(cuenta);
         if (HUELLA_INSPECTOR_PRINCIPAL.equals(huella)) return Rol.INSPECTOR;
-        var permisos = new ArrayList<>(archivo.leer());
-        for (var permiso : permisos) {
-            if (huella.equals(permiso.huella())) return permiso.rol();
-        }
-        permisos.add(new Permiso(huella, Rol.DOCENTE));
-        archivo.guardar(permisos);
-        return Rol.DOCENTE;
+        return archivo.modificar(permisos -> {
+            for (var permiso : permisos) {
+                if (huella.equals(permiso.huella())) return permiso.rol();
+            }
+            permisos.add(new Permiso(huella, Rol.DOCENTE));
+            return Rol.DOCENTE;
+        });
     }
 
     void exigir(UUID token, Rol rol) {

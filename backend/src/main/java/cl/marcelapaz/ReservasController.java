@@ -1,12 +1,10 @@
 package cl.marcelapaz;
 
 import java.net.http.HttpClient;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,7 +16,6 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.server.ResponseStatusException;
-import tools.jackson.databind.ObjectMapper;
 
 @Profile("reservas")
 @RestController
@@ -43,14 +40,13 @@ class ReservasController {
     record ReservaVisible(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin,
                           boolean propia, boolean aprobada, boolean rechazada) {}
 
-    private final ArchivoJson<Registro> archivo;
+    private final ColeccionJson<Registro> archivo;
     private final RestClient salas;
     private final Roles roles;
 
-    ReservasController(@Value("${app.data-dir}") String directorio,
-                       @Value("${app.salas-url}") String salasUrl, ObjectMapper mapper, Roles roles) {
+    ReservasController(@Value("${app.salas-url}") String salasUrl, Almacenes almacenes, Roles roles) {
         this.roles = roles;
-        archivo = new ArchivoJson<>(Path.of(directorio, "reservas.json"), Registro[].class, mapper);
+        archivo = almacenes.coleccion("reservas", Registro[].class);
         var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         var factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(4));
@@ -75,25 +71,24 @@ class ReservasController {
     @ResponseStatus(HttpStatus.CREATED)
     synchronized Reserva crear(@RequestBody NuevaReserva entrada, @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.DOCENTE);
-        var reservas = new ArrayList<>(archivo.leer());
-        var nueva = validar(UUID.randomUUID(), entrada, reservas);
-        reservas.add(new Registro(nueva, token, false, false));
-        archivo.guardar(reservas);
-        return nueva;
+        return archivo.modificar(reservas -> {
+            var nueva = validar(UUID.randomUUID(), entrada, reservas);
+            reservas.add(new Registro(nueva, token, false, false));
+            return nueva;
+        });
     }
 
     @PutMapping("/{id}")
     synchronized Reserva modificar(@PathVariable UUID id, @RequestBody NuevaReserva entrada,
                                     @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
-        var reservas = new ArrayList<>(archivo.leer());
-        var anterior = reservas.stream().filter(registro -> registro.reserva().id().equals(id)).findFirst()
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "La reserva no existe"));
-        if (anterior.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
-        var nueva = validar(id, entrada, reservas);
-        reservas.set(reservas.indexOf(anterior), new Registro(nueva, anterior.propietario(), anterior.confirmada(), false));
-        archivo.guardar(reservas);
-        return nueva;
+        return archivo.modificar(reservas -> {
+            var anterior = buscar(id, reservas);
+            if (anterior.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
+            var nueva = validar(id, entrada, reservas);
+            reservas.set(reservas.indexOf(anterior), new Registro(nueva, anterior.propietario(), anterior.confirmada(), false));
+            return nueva;
+        });
     }
 
     @PutMapping("/{id}/aprobar")
@@ -101,17 +96,17 @@ class ReservasController {
     synchronized void aprobar(@PathVariable UUID id,
                               @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
-        var reservas = new ArrayList<>(archivo.leer());
-        var registro = reservas.stream().filter(r -> r.reserva().id().equals(id)).findFirst()
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "La solicitud no existe"));
-        if (registro.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
-        if (registro.confirmada()) return;
-        var reserva = registro.reserva();
-        var entrada = new NuevaReserva(reserva.salaId(), LocalDate.parse(reserva.fecha()),
-            LocalTime.parse(reserva.inicio()), LocalTime.parse(reserva.fin()));
-        validar(id, entrada, reservas);
-        reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false));
-        archivo.guardar(reservas);
+        archivo.modificar(reservas -> {
+            var registro = buscar(id, reservas);
+            if (registro.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
+            if (registro.confirmada()) return null;
+            var reserva = registro.reserva();
+            var entrada = new NuevaReserva(reserva.salaId(), LocalDate.parse(reserva.fecha()),
+                LocalTime.parse(reserva.inicio()), LocalTime.parse(reserva.fin()));
+            validar(id, entrada, reservas);
+            reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false));
+            return null;
+        });
     }
 
     @PutMapping("/{id}/rechazar")
@@ -119,13 +114,19 @@ class ReservasController {
     synchronized void rechazar(@PathVariable UUID id,
                                @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
-        var reservas = new ArrayList<>(archivo.leer());
-        var registro = reservas.stream().filter(r -> r.reserva().id().equals(id)).findFirst()
+        archivo.modificar(reservas -> {
+            var registro = buscar(id, reservas);
+            if (registro.confirmada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La reserva ya está aprobada");
+            if (!registro.fueRechazada()) {
+                reservas.set(reservas.indexOf(registro), new Registro(registro.reserva(), registro.propietario(), false, true));
+            }
+            return null;
+        });
+    }
+
+    private Registro buscar(UUID id, List<Registro> reservas) {
+        return reservas.stream().filter(r -> r.reserva().id().equals(id)).findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "La solicitud no existe"));
-        if (registro.confirmada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La reserva ya está aprobada");
-        if (registro.fueRechazada()) return;
-        reservas.set(reservas.indexOf(registro), new Registro(registro.reserva(), registro.propietario(), false, true));
-        archivo.guardar(reservas);
     }
 
     private Reserva validar(UUID id, NuevaReserva entrada, List<Registro> reservas) {
@@ -162,13 +163,14 @@ class ReservasController {
         if (rol != Roles.Rol.INSPECTOR && rol != Roles.Rol.DOCENTE) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Tu cuenta no puede cancelar reservas");
         }
-        var reservas = new ArrayList<>(archivo.leer());
-        boolean eliminada = reservas.removeIf(registro ->
-            registro.reserva().id().equals(id) && (rol == Roles.Rol.INSPECTOR || registro.propietario().equals(token)));
-        if (!eliminada) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No hay una reserva disponible para cancelar");
-        }
-        archivo.guardar(reservas);
+        archivo.modificar(reservas -> {
+            boolean eliminada = reservas.removeIf(registro ->
+                registro.reserva().id().equals(id) && (rol == Roles.Rol.INSPECTOR || registro.propietario().equals(token)));
+            if (!eliminada) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No hay una reserva disponible para cancelar");
+            }
+            return null;
+        });
     }
 
     // Solo compara bloques de la misma sala y fecha. Permite que dos bloques sean contiguos.

@@ -23,3 +23,5 @@ secrets.properties
 /datos/
 /backend/datos/
 /.kotlin/
+.env
+.env.*

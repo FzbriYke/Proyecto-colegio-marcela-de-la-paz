@@ -16,6 +16,23 @@ El catálogo local predefinido incluye 12 aulas numeradas para la app, dos salas
 
 Cada microservicio corre en su propio proceso, con un perfil de Spring y un puerto diferente. El servicio de reservas consulta al de salas antes de guardar cada solicitud. Para la demostración académica, cada servicio usa un archivo JSON persistente con escritura atómica y una instancia por servicio. Se inicia en la interfaz de loopback. La autenticación de cuentas es local y el token de cancelación es una credencial de demostración. Esta configuración está diseñada para un emulador o entorno de pruebas controlado.
 
+## Despliegue con Render y Neon
+
+El despliegue ejecuta los módulos de salas y reservas en un solo servicio HTTPS de Render. Spring Boot guarda las salas, reservas y roles en PostgreSQL de Neon, en la tabla `escuela_colecciones`. El modo local de Android usa Room. El backend puede seguir ejecutándose en el equipo con los perfiles locales y sus archivos JSON.
+
+1. En Neon, crea o selecciona una base para este proyecto. En **Connect**, identifica el host, el nombre de la base, el usuario y la contraseña. [Guía de conexión de Neon](https://neon.com/docs/connect/connect-from-any-app)
+2. En Render, crea un **Blueprint** con el repositorio de este proyecto y la rama `main`. El archivo `render.yaml` apunta a `backend/Dockerfile`. Si creas un Web Service manualmente, usa **Docker**, conserva la raíz del repositorio como contexto y configura `./backend/Dockerfile`. [Guía de Blueprints de Render](https://render.com/docs/infrastructure-as-code)
+3. Ingresa estas variables en Render. Los valores de la tabla son ejemplos. Coloca los datos reales en el panel de Render.
+
+   | Variable | Valor |
+   |---|---|
+   | `DB_URL` | `jdbc:postgresql://HOST_DE_NEON/NOMBRE_DE_BASE?sslmode=require&channelBinding=require` |
+   | `DB_USERNAME` | El usuario de la base de Neon |
+   | `DB_PASSWORD` | La contraseña de ese usuario |
+
+4. Cuando Render muestre el servicio activo, abre `/api/health` en su URL HTTPS para comprobar el arranque. Abre también `/api/salas` y `/api/reservas` para verificar la lectura en Neon. Las colecciones de una base nueva empiezan vacías.
+5. En Android Studio añade `apiUrl=https://TU-SERVICIO.onrender.com` al archivo local `local.properties` y vuelve a compilar. También puedes pasar la URL a Gradle con `-PapiUrl=https://TU-SERVICIO.onrender.com`. Android se conecta a Render por HTTPS y el backend se conecta a Neon.
+
 ## Inicio rápido en Windows
 
 Abre la carpeta raíz en Android Studio y sincroniza Gradle para cargar los módulos `:app` y `:backend`. El proyecto usa JDK 25 para ejecutar Gradle y JDK 21 para compilar el backend con el toolchain de Gradle. La app requiere SDK 37 y un emulador con API 33 o posterior. La primera ejecución de Gradle puede necesitar internet.

@@ -18,11 +18,14 @@ android {
     }
 
     defaultConfig {
-        // Configura las direcciones de ambos servicios. Los valores por defecto apuntan al emulador.
+        // El despliegue de Render sirve ambas rutas desde una sola URL HTTPS.
+        val apiUrl = providers.gradleProperty("apiUrl")
         val salasUrl = providers.gradleProperty("salasUrl")
-            .orElse(localSettings.getProperty("salasUrl", "http://10.0.2.2:8081"))
+            .orElse(apiUrl)
+            .orElse(localSettings.getProperty("apiUrl", localSettings.getProperty("salasUrl", "http://10.0.2.2:8081")))
         val reservasUrl = providers.gradleProperty("reservasUrl")
-            .orElse(localSettings.getProperty("reservasUrl", "http://10.0.2.2:8082"))
+            .orElse(apiUrl)
+            .orElse(localSettings.getProperty("apiUrl", localSettings.getProperty("reservasUrl", "http://10.0.2.2:8082")))
         buildConfigField("String", "SALAS_URL", "\"${salasUrl.get().trimEnd('/')}\"")
         buildConfigField("String", "RESERVAS_URL", "\"${reservasUrl.get().trimEnd('/')}\"")
         applicationId = "com.example.evaluacion2"

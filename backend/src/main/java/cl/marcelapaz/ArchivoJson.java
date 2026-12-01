@@ -6,10 +6,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.function.Function;
 import tools.jackson.databind.ObjectMapper;
 
 // Persiste la colección de cada servicio en un archivo JSON independiente.
-final class ArchivoJson<T> {
+final class ArchivoJson<T> implements ColeccionJson<T> {
     private final Path path;
     private final Class<T[]> arrayType;
     private final ObjectMapper mapper;
@@ -21,7 +23,7 @@ final class ArchivoJson<T> {
     }
 
     // Devuelve una lista vacía hasta que se guarde el primer registro.
-    List<T> leer() {
+    public List<T> leer() {
         try {
             return Files.exists(path)
                 ? List.of(mapper.readValue(Files.readAllBytes(path), arrayType))
@@ -29,6 +31,15 @@ final class ArchivoJson<T> {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    @Override
+    public synchronized <R> R modificar(Function<List<T>, R> cambio) {
+        var anteriores = leer();
+        var registros = new ArrayList<>(anteriores);
+        var resultado = cambio.apply(registros);
+        if (!anteriores.equals(registros)) guardar(registros);
+        return resultado;
     }
 
     // Escribe en un archivo temporal y lo reemplaza atómicamente para conservar un JSON completo.

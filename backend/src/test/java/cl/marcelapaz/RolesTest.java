@@ -27,9 +27,10 @@ class RolesTest {
         var archivo = new ArchivoJson<>(directorio.resolve("roles.json"), Roles.Permiso[].class, mapper);
         archivo.guardar(List.of(new Roles.Permiso(Roles.huella(docente), Roles.Rol.DOCENTE),
             new Roles.Permiso(Roles.huella(inspector), Roles.Rol.INSPECTOR)));
-        var roles = new Roles(directorio.toString(), mapper);
-        var salas = new SalasController(directorio.toString(), mapper, roles);
-        var reservas = new ReservasController(directorio.toString(), "http://127.0.0.1:8081", mapper, roles);
+        var almacenes = new Almacenes(directorio.toString(), mapper);
+        var roles = new Roles(almacenes);
+        var salas = new SalasController(almacenes, roles);
+        var reservas = new ReservasController("http://127.0.0.1:8081", almacenes, roles);
         var entrada = new SalasController.NuevaSala("Sala de prueba", 20, "Piso 1");
         assertEquals(Roles.Rol.SIN_ROL, salas.rol(UUID.randomUUID()));
         assertEquals(Roles.Rol.DOCENTE, salas.rol(docente));
@@ -56,7 +57,7 @@ class RolesTest {
         var cambio = new SalasController.CambioRol(cuenta, Roles.Rol.DOCENTE);
         rechazado(() -> salas.asignarRol(cambio, docente));
         salas.asignarRol(cambio, inspector);
-        assertEquals(Roles.Rol.DOCENTE, new Roles(directorio.toString(), mapper).consultar(cuenta));
+        assertEquals(Roles.Rol.DOCENTE, new Roles(almacenes).consultar(cuenta));
         var autoRevocacion = new SalasController.CambioRol(inspector, Roles.Rol.SIN_ROL);
         var error = assertThrows(ResponseStatusException.class, () -> salas.asignarRol(autoRevocacion, inspector));
         assertEquals(409, error.getStatusCode().value());
@@ -74,12 +75,13 @@ class RolesTest {
         var cuenta = UUID.randomUUID();
         var permisos = new ArchivoJson<>(directorio.resolve("roles.json"), Roles.Permiso[].class, mapper);
         permisos.guardar(List.of(new Roles.Permiso(Roles.huella(inspector), Roles.Rol.INSPECTOR)));
-        var roles = new Roles(directorio.toString(), mapper);
+        var almacenes = new Almacenes(directorio.toString(), mapper);
+        var roles = new Roles(almacenes);
         assertEquals(Roles.Rol.DOCENTE, roles.registrarDocente(cuenta));
         assertEquals(Roles.Rol.DOCENTE, roles.registrarDocente(cuenta));
         assertEquals(Roles.Rol.INSPECTOR, roles.registrarDocente(inspector));
         roles.asignar(inspector, cuenta, Roles.Rol.SIN_ROL);
-        assertEquals(Roles.Rol.SIN_ROL, new Roles(directorio.toString(), mapper).registrarDocente(cuenta));
+        assertEquals(Roles.Rol.SIN_ROL, new Roles(almacenes).registrarDocente(cuenta));
     }
 
     @Test
@@ -103,9 +105,9 @@ class RolesTest {
         });
         servidor.start();
         try {
-            var roles = new Roles(directorio.toString(), mapper);
-            var reservas = new ReservasController(directorio.toString(),
-                "http://127.0.0.1:" + servidor.getAddress().getPort(), mapper, roles);
+            var almacenes = new Almacenes(directorio.toString(), mapper);
+            var roles = new Roles(almacenes);
+            var reservas = new ReservasController("http://127.0.0.1:" + servidor.getAddress().getPort(), almacenes, roles);
             var fecha = LocalDate.of(2026, 11, 30);
             var entrada = new ReservasController.NuevaReserva(sala, fecha, LocalTime.of(9, 0), LocalTime.of(10, 0));
             var original = reservas.crear(entrada, docente);

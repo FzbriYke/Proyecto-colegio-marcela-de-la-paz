@@ -3,6 +3,7 @@ package com.example.evaluacion2
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -88,7 +89,8 @@ internal object RedApi {
             try {
                 connection.requestMethod = method
                 connection.connectTimeout = 5000
-                connection.readTimeout = 6000
+                // Render puede estar iniciando el servicio cuando llega la primera solicitud.
+                connection.readTimeout = if (connection is HttpsURLConnection) 60_000 else 6000
                 connection.setRequestProperty("Accept", "application/json")
                 token?.let { connection.setRequestProperty("X-Reserva-Token", it) }
                 if (body != null) {
