@@ -29,6 +29,9 @@ internal data class ReservaRemota(
 // Centraliza las URL y convierte las respuestas JSON en datos para Compose.
 internal enum class RolRed { DOCENTE, INSPECTOR, SIN_ROL }
 
+// Respuesta del servidor al registrar o abrir sesión: la credencial interna y el rol vigente.
+internal data class SesionRemota(val token: String, val rut: String, val nombre: String, val correo: String, val rol: RolRed)
+
 internal object RedApi {
     // Consulta el rol que el servidor asignó a esta cuenta.
     suspend fun rol(token: String): RolRed = RolRed.valueOf(
@@ -40,9 +43,39 @@ internal object RedApi {
             .trim().removeSurrounding("\"")
     )
 
-    suspend fun asignarRol(credencial: String, rol: RolRed, token: String) {
-        request(BuildConfig.SALAS_URL + "/api/salas/rol", "PUT",
-            JSONObject().put("credencial", credencial).put("rol", rol.name), token)
+    // El Inspector cambia el rol de una persona escribiendo su RUT.
+    suspend fun asignarRolPorRut(rut: String, rol: RolRed, token: String) {
+        request(BuildConfig.SALAS_URL + "/api/cuentas/rol", "PUT",
+            JSONObject().put("rut", rut).put("rol", rol.name), token)
+    }
+
+    // Abre sesión en el servidor. Falla con 401 si el correo o la contraseña no coinciden.
+    suspend fun entrar(correo: String, clave: String): SesionRemota = sesion(
+        request(BuildConfig.SALAS_URL + "/api/cuentas/login", "POST",
+            JSONObject().put("correo", correo).put("clave", clave), lecturaMs = ESPERA_CUENTAS)
+    )
+
+    // Crea la cuenta en el servidor. La credencial opcional conserva el rol de una cuenta que ya existía en el teléfono.
+    suspend fun registrarCuenta(rut: String, nombre: String, correo: String, clave: String, credencial: String? = null): SesionRemota {
+        val cuerpo = JSONObject().put("rut", rut).put("nombre", nombre).put("correo", correo).put("clave", clave)
+        credencial?.let { cuerpo.put("credencial", it) }
+        return sesion(request(BuildConfig.SALAS_URL + "/api/cuentas/registro", "POST", cuerpo, lecturaMs = ESPERA_CUENTAS))
+    }
+
+    // Despierta el servicio de Render mientras la persona escribe sus datos. Ignora cualquier fallo.
+    suspend fun despertar() {
+        try {
+            request(BuildConfig.SALAS_URL + "/api/health")
+        } catch (_: Exception) {
+        }
+    }
+
+    private const val ESPERA_CUENTAS = 20_000
+
+    private fun sesion(texto: String): SesionRemota {
+        val json = JSONObject(texto)
+        return SesionRemota(json.getString("token"), json.getString("rut"), json.getString("nombre"),
+            json.getString("correo"), RolRed.valueOf(json.getString("rol")))
     }
 
     // Distingue las direcciones de demostración local de un servidor HTTPS público.
@@ -106,14 +139,20 @@ internal object RedApi {
     }
 
     // Ejecuta HTTP en segundo plano y traduce los errores HTTP a mensajes para la interfaz.
-    private suspend fun request(url: String, method: String = "GET", body: JSONObject? = null, token: String? = null): String =
+    private suspend fun request(
+        url: String,
+        method: String = "GET",
+        body: JSONObject? = null,
+        token: String? = null,
+        lecturaMs: Int? = null
+    ): String =
         withContext(Dispatchers.IO) {
             val connection = URI(url).toURL().openConnection() as HttpURLConnection
             try {
                 connection.requestMethod = method
                 connection.connectTimeout = 5000
                 // Render puede estar iniciando el servicio cuando llega la primera solicitud.
-                connection.readTimeout = if (connection is HttpsURLConnection) 60_000 else 6000
+                connection.readTimeout = lecturaMs ?: if (connection is HttpsURLConnection) 60_000 else 6000
                 connection.setRequestProperty("Accept", "application/json")
                 token?.let { connection.setRequestProperty("X-Reserva-Token", it) }
                 if (body != null) {
@@ -125,7 +164,7 @@ internal object RedApi {
                 if (status !in 200..299) {
                     val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     val message = runCatching { JSONObject(error).optString("message") }.getOrNull()
-                    throw ApiException(message?.takeIf { it.isNotBlank() } ?: "Error del servicio (HTTP $status)")
+                    throw ApiException(message?.takeIf { it.isNotBlank() } ?: "Error del servicio (HTTP $status)", status)
                 }
                 connection.inputStream.bufferedReader().use { it.readText() }
             } finally {
@@ -134,7 +173,8 @@ internal object RedApi {
         }
 }
 
-internal class ApiException(message: String) : IOException(message)
+// Error devuelto por el servidor. El código HTTP permite distinguir una clave incorrecta de un servidor caído.
+internal class ApiException(message: String, val status: Int = 0) : IOException(message)
 
 
 

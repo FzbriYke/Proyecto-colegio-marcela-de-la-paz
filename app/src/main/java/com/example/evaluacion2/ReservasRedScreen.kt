@@ -335,7 +335,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 TextButton(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
             }
             if (token == null) Text("Inicia sesión para trabajar con tu rol.")
-            else if (rol == RolRed.SIN_ROL && !cargando) Text("Tu cuenta necesita un rol asignado. Revisa la credencial en Perfil.")
+            else if (rol == RolRed.SIN_ROL && !cargando) Text("Tu cuenta necesita un rol asignado. Pide a un Inspector que lo asigne con tu RUT.")
             if (cargando) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

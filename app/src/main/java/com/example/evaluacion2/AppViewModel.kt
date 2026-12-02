@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.security.MessageDigest
+import java.io.IOException
+import java.util.UUID
 
 // Coordina la sesión y las operaciones de los flujos que se guardan en el dispositivo.
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -28,6 +30,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _rolRed = MutableStateFlow(RolRed.SIN_ROL)
     internal val rolRed = _rolRed.asStateFlow()
+    // Es verdadero cuando el servidor no respondió y la app usa los datos guardados en el teléfono.
+    private val _sinConexion = MutableStateFlow(false)
+    internal val sinConexion = _sinConexion.asStateFlow()
     private val _catalogoLocal = MutableStateFlow(false)
     internal val catalogoLocal = _catalogoLocal.asStateFlow()
 
@@ -67,6 +72,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Despierta el servidor de Render en segundo plano para que el ingreso no espere el arranque.
+    init {
+        viewModelScope.launch { RedApi.despertar() }
+    }
+
     // Recupera la foto guardada solo si el archivo aún existe.
     private fun loadPhotoPath(): String? {
         val id = prefs.getInt("userId", -1)
@@ -102,10 +112,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
 
+            // La credencial se crea aquí para que coincida aunque la respuesta del servidor se pierda.
+            val credencial = UUID.randomUUID().toString()
+            val remota = try {
+                RedApi.registrarCuenta(cleanRut, name.trim(), mail, pass, credencial)
+            } catch (e: ApiException) {
+                if (!esServidorNoDisponible(e)) {
+                    onResult(e.message)
+                    return@launch
+                }
+                null
+            } catch (_: IOException) {
+                null
+            }
+
             val userId = db.userDao().insert(
                 User(name = name.trim(), rut = cleanRut, email = mail, passwordHash = hash(pass))
             ).toInt()
-            prefs.edit().putBoolean("docente_pendiente_$userId", true).apply()
+            if (remota != null) {
+                guardarDatosRemotos(userId, remota)
+            } else {
+                // Sin servidor: la cuenta queda en el teléfono y se sube al próximo ingreso con conexión.
+                prefs.edit()
+                    .putString("reservas_token_$userId", credencial)
+                    .putString("rol_$userId", RolRed.DOCENTE.name)
+                    .putBoolean("docente_pendiente_$userId", true)
+                    .apply()
+            }
 
             withContext(Dispatchers.IO) {
                 val ctx = getApplication<Application>()
@@ -134,22 +167,103 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Compara las credenciales y guarda el identificador de sesión.
+    // Abre sesión contra el servidor. Si no responde, usa la cuenta guardada en el teléfono.
     fun login(email: String, pass: String, onResult: (String?) -> Unit) {
         viewModelScope.launch {
-            val u = db.userDao().findByEmail(email.trim().lowercase())
-            if (u == null || u.passwordHash != hash(pass)) {
-                onResult("Correo o contraseña incorrectos")
+            val mail = email.trim().lowercase()
+            val local = db.userDao().findByEmail(mail)
+            val coincidente = local?.takeIf { it.passwordHash == hash(pass) }
+            var remota: SesionRemota? = null
+            var sinRed = false
+            try {
+                remota = RedApi.entrar(mail, pass)
+            } catch (e: ApiException) {
+                when {
+                    esServidorNoDisponible(e) -> sinRed = true
+                    // Cuenta creada sin conexión o antes de existir el servidor: se sube con su credencial.
+                    e.status == 401 && coincidente != null && !prefs.getBoolean("en_servidor_${coincidente.id}", false) -> {
+                        try {
+                            remota = RedApi.registrarCuenta(
+                                coincidente.rut, coincidente.name, coincidente.email, pass, tokenReservas(coincidente.id)
+                            )
+                        } catch (e2: ApiException) {
+                            if (esServidorNoDisponible(e2)) {
+                                sinRed = true
+                            } else {
+                                onResult(e2.message)
+                                return@launch
+                            }
+                        } catch (_: IOException) {
+                            sinRed = true
+                        }
+                    }
+                    // El servidor no conoce este correo (p. ej. lo editó un Inspector en el teléfono): vale la cuenta local.
+                    e.status == 401 && coincidente != null -> Unit
+                    else -> {
+                        onResult(e.message ?: "Correo o contraseña incorrectos")
+                        return@launch
+                    }
+                }
+            } catch (_: IOException) {
+                sinRed = true
+            }
+
+            val sesionRemota = remota
+            if (sesionRemota != null) {
+                val rutLocal = Validators.formatRut(sesionRemota.rut)
+                val existente = local ?: db.userDao().findByRut(rutLocal)
+                val id = try {
+                    if (existente != null) {
+                        db.userDao().update(
+                            existente.copy(name = sesionRemota.nombre, rut = rutLocal, email = sesionRemota.correo, passwordHash = hash(pass))
+                        )
+                        existente.id
+                    } else {
+                        db.userDao().insert(
+                            User(name = sesionRemota.nombre, rut = rutLocal, email = sesionRemota.correo, passwordHash = hash(pass))
+                        ).toInt()
+                    }
+                } catch (_: Exception) {
+                    onResult("No se pudo guardar la cuenta en este teléfono")
+                    return@launch
+                }
+                guardarDatosRemotos(id, sesionRemota)
+                _sinConexion.value = false
+                abrirSesion(id, sesionRemota.nombre, rutLocal, sesionRemota.rol)
+                onResult(null)
                 return@launch
             }
 
-            actualizarRol(RolRed.SIN_ROL)
-            prefs.edit().putInt("userId", u.id).putString("userName", u.name).apply()
-            _userName.value = u.name
-            _userRut.value = u.rut
-            _photoPath.value = loadPhotoPath()
+            if (coincidente == null) {
+                onResult(
+                    if (sinRed && local == null) "Sin conexión con el servidor y esta cuenta no está guardada en este teléfono."
+                    else "Correo o contraseña incorrectos"
+                )
+                return@launch
+            }
+            _sinConexion.value = sinRed
+            abrirSesion(coincidente.id, coincidente.name, coincidente.rut, rolGuardado(prefs.getString("rol_${coincidente.id}", null)))
             onResult(null)
         }
+    }
+
+    // Guarda la credencial, el rol y la marca de que la cuenta ya existe en el servidor.
+    private fun guardarDatosRemotos(id: Int, sesion: SesionRemota) {
+        prefs.edit()
+            .putString("reservas_token_$id", sesion.token)
+            .putBoolean("en_servidor_$id", true)
+            .putString("rol_$id", sesion.rol.name)
+            .remove("docente_pendiente_$id")
+            .apply()
+    }
+
+    // Deja la sesión activa y muestra los datos de la cuenta en pantalla.
+    private fun abrirSesion(id: Int, nombre: String, rut: String, rol: RolRed) {
+        actualizarRol(rol)
+        prefs.edit().putInt("userId", id).putString("userName", nombre).apply()
+        _userName.value = nombre
+        _userRut.value = rut
+        _photoPath.value = loadPhotoPath()
     }
 
     // Genera una credencial aleatoria por cuenta local para cancelar reservas propias en red.
@@ -166,20 +280,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Consulta el rol al servidor y lo guarda. Si el servidor no responde, devuelve el último rol conocido.
     internal suspend fun consultarRol(token: String): RolRed {
         val id = prefs.getInt("userId", -1)
         val pendiente = "docente_pendiente_$id"
-        if (id == -1 || token != tokenReservas(id) || !prefs.getBoolean(pendiente, false)) {
-            return RedApi.rol(token)
+        val rol = try {
+            if (id == -1 || token != tokenReservas(id) || !prefs.getBoolean(pendiente, false)) {
+                RedApi.rol(token)
+            } else {
+                RedApi.registrarDocente(token).also { prefs.edit().remove(pendiente).apply() }
+            }
+        } catch (e: IOException) {
+            if (id != -1 && esServidorNoDisponible(e)) {
+                _sinConexion.value = true
+                return rolGuardado(prefs.getString("rol_$id", null))
+            }
+            throw e
         }
-        val rol = RedApi.registrarDocente(token)
-        prefs.edit().remove(pendiente).apply()
+        if (id != -1) prefs.edit().putString("rol_$id", rol.name).apply()
+        _sinConexion.value = false
         return rol
     }
 
     // Limpia la sesión activa y los datos de perfil que se muestran en pantalla.
     fun logout() {
         actualizarRol(RolRed.SIN_ROL)
+        _sinConexion.value = false
         prefs.edit().remove("userId").remove("userName").apply()
         _userName.value = ""
         _userRut.value = ""

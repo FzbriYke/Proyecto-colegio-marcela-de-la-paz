@@ -28,19 +28,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.util.UUID
 
 @Composable
 internal fun CuentasScreen(vm: AppViewModel) {
     val cuentas by remember(vm) { vm.cuentas() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     var cuentaEditada by remember { mutableStateOf<User?>(null) }
-    var credencialRol by remember { mutableStateOf<String?>(null) }
+    var rutRol by remember { mutableStateOf<String?>(null) }
     var mensaje by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Button(onClick = { credencialRol = "" }) { Text("Asignar rol por credencial") }
+            Button(onClick = { rutRol = "" }) { Text("Asignar rol por RUT") }
             mensaje?.let { Text(it) }
             Text("Cuentas de este dispositivo", style = MaterialTheme.typography.titleLarge)
         }
@@ -51,7 +50,7 @@ internal fun CuentasScreen(vm: AppViewModel) {
                     Text(cuenta.email)
                     Row {
                         TextButton(onClick = { cuentaEditada = cuenta }) { Text("Editar cuenta") }
-                        TextButton(onClick = { credencialRol = vm.tokenReservas(cuenta.id) }) { Text("Cambiar rol") }
+                        TextButton(onClick = { rutRol = cuenta.rut }) { Text("Cambiar rol") }
                     }
                 }
             }
@@ -73,22 +72,22 @@ internal fun CuentasScreen(vm: AppViewModel) {
         }
     }
 
-    credencialRol?.let { inicial ->
+    rutRol?.let { inicial ->
         var entrada by remember(inicial) { mutableStateOf(inicial) }
         var rol by remember(inicial) { mutableStateOf<RolRed?>(null) }
         EdicionCuentaDialog(
             titulo = "Cambiar rol",
-            onDismiss = { credencialRol = null },
+            onDismiss = { rutRol = null },
             guardar = {
                 val token = vm.tokenReservas()
                 val destino = entrada.trim()
                 val nuevoRol = rol
                 when {
                     token == null -> "Inicia sesión para asignar roles."
-                    !esCredencialValida(destino) -> "Ingresa la credencial de rol de la cuenta."
+                    Validators.rut(destino) != null -> Validators.rut(destino)
                     nuevoRol == null -> "Selecciona un rol."
                     else -> try {
-                        RedApi.asignarRol(destino, nuevoRol, token)
+                        RedApi.asignarRolPorRut(destino, nuevoRol, token)
                         null
                     } catch (error: ApiException) {
                         error.message ?: "No se pudo cambiar el rol."
@@ -97,11 +96,11 @@ internal fun CuentasScreen(vm: AppViewModel) {
                     }
                 }
             },
-            onSuccess = { mensaje = "Rol actualizado"; credencialRol = null },
+            onSuccess = { mensaje = "Rol actualizado"; rutRol = null },
             scope = scope
         ) {
             if (inicial.isEmpty()) {
-                OutlinedTextField(entrada, { entrada = it }, label = { Text("Credencial de rol") }, singleLine = true)
+                OutlinedTextField(entrada, { entrada = it }, label = { Text("RUT de la cuenta") }, singleLine = true)
             }
             listOf(RolRed.DOCENTE to "Docente", RolRed.INSPECTOR to "Inspector", RolRed.SIN_ROL to "Sin rol").forEach { (opcion, etiqueta) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,9 +111,6 @@ internal fun CuentasScreen(vm: AppViewModel) {
         }
     }
 }
-
-private fun esCredencialValida(credencial: String): Boolean =
-    runCatching { UUID.fromString(credencial).toString().equals(credencial, ignoreCase = true) }.getOrDefault(false)
 
 @Composable
 private fun EdicionCuentaDialog(

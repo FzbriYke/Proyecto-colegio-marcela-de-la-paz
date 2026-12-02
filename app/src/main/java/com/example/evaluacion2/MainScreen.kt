@@ -66,7 +66,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -420,7 +419,7 @@ private fun ProfileScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val photoPath by vm.photoPath.collectAsStateWithLifecycle()
     val rol by vm.rolRed.collectAsStateWithLifecycle()
-    var verCredencial by remember { mutableStateOf(false) }
+    val sinConexion by vm.sinConexion.collectAsStateWithLifecycle()
     var estadoConsulta by remember(rut) { mutableStateOf<String?>(null) }
     LaunchedEffect(rut) {
         val token = vm.tokenReservas() ?: return@LaunchedEffect
@@ -529,7 +528,11 @@ private fun ProfileScreen(vm: AppViewModel, onLogout: () -> Unit) {
                             RolRed.INSPECTOR -> "Inspector"
                             RolRed.SIN_ROL -> "Sin rol asignado"
                         }, style = MaterialTheme.typography.bodyLarge)
-                        TextButton(onClick = { verCredencial = true }) { Text("Ver credencial de rol") }
+                        if (sinConexion) Text(
+                            "Sin conexión con el servidor: se usan los datos guardados en este teléfono.",
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text("RUT: $rut", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -543,21 +546,6 @@ private fun ProfileScreen(vm: AppViewModel, onLogout: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text("Cerrar sesión")
         }
-    }
-
-    // La credencial solo se comparte con quien administra los roles en el servidor.
-    if (verCredencial) vm.tokenReservas()?.let { token ->
-        AlertDialog(
-            onDismissRequest = { verCredencial = false },
-            title = { Text("Credencial de rol") },
-            text = {
-                Column {
-                    Text("Compártela solo con quien administra los permisos de la escuela.")
-                    SelectionContainer { Text(token) }
-                }
-            },
-            confirmButton = { TextButton(onClick = { verCredencial = false }) { Text("Cerrar") } }
-        )
     }
 
     pendingUri?.let { uri ->

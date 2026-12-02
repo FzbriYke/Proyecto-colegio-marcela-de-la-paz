@@ -64,26 +64,21 @@ adb install Escuela-Marcela-Paz-EA3-release.apk
 
 Si tienes otra versión con el mismo identificador y una firma distinta, usa un emulador limpio para preservar los datos de la instalación anterior.
 
-## Roles y demostración
+## Cuentas, roles y modo sin conexión
 
-Las cuentas nuevas reciben el rol **Docente** al iniciar sesión y conectar con el servicio de salas. Los docentes pueden solicitar una sala y cancelar sus propias solicitudes. Los inspectores pueden aprobar, editar o cancelar solicitudes en ambos modos de reserva. Una solicitud pendiente no bloquea la sala. Al aprobarla se verifican los cruces otra vez. La sala figura ocupada durante el bloque aprobado.
+Las cuentas se guardan en el servidor (tabla `cuentas` en Neon) con el RUT como identidad. La contraseña se almacena con sal (PBKDF2). Al registrarse, la cuenta recibe el rol **Docente**. El rol queda ligado a la cuenta, no a la instalación, así que sobrevive a reinstalar la app o cambiar de teléfono.
 
-En **Cuentas**, el Inspector puede actualizar el nombre y correo de las cuentas registradas en el dispositivo. Puede asignar o revocar roles desde una cuenta local o pegar la credencial de una cuenta registrada en otro dispositivo. El servidor impide que el Inspector revoque su propio rol desde la app.
+Los **Inspectores** cambian roles en **Cuentas** escribiendo el RUT de la persona. No existen credenciales que copiar ni pegar. El Inspector principal tiene un rol permanente y el servidor impide que un Inspector se quite su propio rol. Un docente puede solicitar una sala y cancelar sus propias solicitudes. Un inspector puede aprobar, editar o cancelar solicitudes en ambos modos de reserva. Una solicitud pendiente no bloquea la sala. Al aprobarla se verifican los cruces otra vez.
 
-Para habilitar una cuenta, entra en **Perfil → Ver credencial de rol** y entrega esa credencial solo a la persona que administra el servidor. Desde la carpeta de trabajo donde se iniciaron ambos servicios, ejecuta el script de administración del código fuente. El script pide la credencial sin mostrarla.
+**Si el servidor no responde** (Render dormido o caído, Neon sin servicio o sin internet), la app sigue funcionando:
 
-```powershell
-& "C:\ruta\al\proyecto\backend\asignar-rol.ps1" -Rol INSPECTOR
-& "C:\ruta\al\proyecto\backend\asignar-rol.ps1" -Rol DOCENTE
-```
+- El ingreso prueba primero el servidor y, si no responde, usa la cuenta guardada en el teléfono (Room). Cada ingreso exitoso en el servidor actualiza esa copia.
+- El último rol conocido queda guardado en el teléfono y se vuelve a validar cuando hay conexión.
+- Una cuenta creada sin conexión se sube al servidor en el siguiente ingreso con conexión. Conserva su credencial y su rol.
+- Las reservas y salas del modo «En este dispositivo» no dependen del servidor.
+- Las acciones del Inspector que modifican datos del servidor (aprobar, rechazar, cambiar roles) requieren conexión.
 
-Usa el comando correspondiente a la cuenta. Para revocar el acceso, ejecuta el mismo script con `-Rol SIN_ROL`. Si iniciaste los servicios con un directorio de datos personalizado, pásalo también al script mediante `-DirectorioDatos`. Los dos servicios leen ese mismo directorio y aplican el cambio cuando la app pulsa **Actualizar**. En Android 17 permite la red local si se solicita.
-
-El rol Inspector queda guardado sin vencimiento en `datos/roles.json`. Cerrar sesión o reiniciar el servidor conserva el rol mientras la cuenta local y el archivo de roles se mantengan.
-
-Inicia sesión con una cuenta docente y solicita una sala disponible. Luego inicia sesión con una cuenta inspectora usando el mismo botón **Entrar** y pulsa **Aprobar reserva**. El servicio de salas debe estar activo para verificar el rol.
-
-Para otro destino, puedes recompilar con los parámetros Gradle `-PsalasUrl=https://...` y `-PreservasUrl=https://...`. Para un dispositivo conectado por USB puedes usar `adb reverse tcp:8081 tcp:8081` y `adb reverse tcp:8082 tcp:8082`, y compilar con URLs `http://127.0.0.1` en los puertos correspondientes.
+El script `backend/asignar-rol.ps1` sigue disponible para asignar roles por credencial desde el servidor.
 
 ## Contrato REST
 
@@ -93,6 +88,9 @@ Para otro destino, puedes recompilar con los parámetros Gradle `-PsalasUrl=http
 | `GET /api/salas/{id}` | 8081 | Datos de una sala o 404 |
 | `GET /api/salas/rol` | 8081 | Devuelve el rol de la credencial enviada. |
 | `PUT /api/salas/rol` | 8081 | Asigna `rol` a una `credencial`. Requiere rol inspector. |
+| `POST /api/cuentas/registro` | 8081 | Crea una cuenta con `rut`, `nombre`, `correo` y `clave`. Retorna 201, 400 por datos inválidos o 409 si el RUT o el correo ya existen. |
+| `POST /api/cuentas/login` | 8081 | Verifica `correo` y `clave`. Retorna la credencial interna y el rol, o 401. |
+| `PUT /api/cuentas/rol` | 8081 | Asigna `rol` a la cuenta con ese `rut`. Requiere rol inspector. |
 | `POST /api/salas/rol/docente` | 8081 | Da de alta una credencial nueva como Docente. Conserva los roles existentes, incluidas las revocaciones. |
 | `POST /api/salas` | 8081 | Crea una sala con `nombre`, `capacidad` y `ubicacion`. Requiere rol inspector. |
 | `PUT /api/salas/{id}` | 8081 | Modifica una sala existente. Requiere rol inspector. |
@@ -109,7 +107,7 @@ Para otro destino, puedes recompilar con los parámetros Gradle `-PsalasUrl=http
 .\gradlew.bat :app:testDebugUnitTest :backend:test
 ```
 
-Las pruebas Android cubren validaciones de RUT y confirmación de contraseña. Las de Spring comprueban cruces, bloques contiguos y el mismo horario en otra sala o fecha.
+Las pruebas Android cubren validaciones de RUT, confirmación de contraseña, horarios y el respaldo sin conexión. Las de Spring comprueban cruces, bloques contiguos, el mismo horario en otra sala o fecha y las cuentas (registro, ingreso, RUT y contraseña con sal). Render ejecuta estas pruebas al construir el servicio.
 
 Para generar y firmar otro APK, desde Android Studio usa **Build → Generate Signed Bundle / APK → APK → release** con tu propio almacén de claves. En línea de comandos, genera y firma con las herramientas de compilación del SDK. El APK release generado por Gradle ya está alineado.
 

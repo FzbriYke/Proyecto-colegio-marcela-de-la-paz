@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 class Roles {
-    private static final String CORREO_INSPECTOR_PRINCIPAL = "fa.canova@duocuc.cl";
+    static final String CORREO_INSPECTOR_PRINCIPAL = "fa.canova@duocuc.cl";
     private static final String HUELLA_INSPECTOR_PRINCIPAL = "3b5d883c7a5e8fcaf1bf59299f522d3bc1effd496bcb50f2ebb04f198fb064dc";
 
     enum Rol { DOCENTE, INSPECTOR, SIN_ROL }
@@ -63,6 +63,16 @@ class Roles {
             }
             permisos.add(new Permiso(huella, Rol.DOCENTE));
             return Rol.DOCENTE;
+        });
+    }
+
+    // Concede el rol Inspector sin pedir credencial. Solo lo usa el servidor al crear o abrir la cuenta principal.
+    synchronized void otorgarInspector(UUID cuenta) {
+        String huella = huella(cuenta);
+        archivo.modificar(permisos -> {
+            permisos.removeIf(permiso -> huella.equals(permiso.huella()));
+            permisos.add(new Permiso(huella, Rol.INSPECTOR));
+            return null;
         });
     }
 
