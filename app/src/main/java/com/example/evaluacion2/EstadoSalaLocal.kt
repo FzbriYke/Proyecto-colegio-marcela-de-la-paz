@@ -12,7 +12,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 
 private val zonaEscuela = ZoneId.of("America/Santiago")
-private val formatoHoraEscuela = DateTimeFormatter.ofPattern("dd/MM · HH:mm")
+private val formatoHoraEscuela = DateTimeFormatter.ofPattern("dd/MM · h:mm a", java.util.Locale.US)
 private val formatoHoraReserva = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 internal fun formatearEntradaHora(texto: String): String? {
@@ -32,6 +32,10 @@ internal fun horaEscuela(instante: Instant = Instant.now()): LocalDateTime =
 
 internal fun LocalDateTime.etiquetaHoraEscuela(): String =
     "Hora de la escuela · ${format(formatoHoraEscuela)}"
+
+internal fun String.formatoHora12(): String = runCatching {
+    LocalTime.parse(this).format(DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US))
+}.getOrDefault(this)
 
 internal enum class EstadoSalaLocal(val filtro: String, val etiqueta: String) {
     DISPONIBLE("Disponibles", "Disponible"),

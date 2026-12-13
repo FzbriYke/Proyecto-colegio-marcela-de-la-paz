@@ -317,7 +317,7 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(reserva.sala, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("${reserva.inicio} a ${reserva.fin}")
+                            Text("${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}")
                             Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada))
                         }
                     }

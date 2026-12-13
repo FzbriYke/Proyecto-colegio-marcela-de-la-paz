@@ -164,7 +164,7 @@ fun SalasScreen(vm: AppViewModel) {
                                     }
                                     .minWithOrNull(compareBy(SolicitudSala::fecha, SolicitudSala::horaInicio))
                                     ?.let {
-                                        Text("Próxima reserva · ${it.fecha} · ${it.horaInicio} a ${it.horaFin}",
+                                        Text("Próxima reserva · ${it.fecha} · ${it.horaInicio.formatoHora12()} a ${it.horaFin.formatoHora12()}",
                                             style = MaterialTheme.typography.bodySmall)
                                     }
                                 Text(
@@ -401,7 +401,7 @@ fun SolicitudesScreen(vm: AppViewModel) {
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        "${sol.fecha} · ${sol.horaInicio} a ${sol.horaFin}",
+                                        "${sol.fecha} · ${sol.horaInicio.formatoHora12()} a ${sol.horaFin.formatoHora12()}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium
                                     )

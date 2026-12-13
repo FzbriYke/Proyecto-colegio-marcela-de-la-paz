@@ -1,21 +1,23 @@
 package com.example.evaluacion2
 
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.LocalTime
-import androidx.compose.ui.text.input.KeyboardType
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -52,15 +53,29 @@ internal fun CamposHoraReserva(
 
 @Composable
 private fun CampoHoraReserva(etiqueta: String, hora: String, cambiar: (String) -> Unit, modifier: Modifier) {
-    OutlinedTextField(
-        value = hora,
-        onValueChange = { texto -> formatearEntradaHora(texto)?.let(cambiar) },
-        label = { Text(etiqueta) },
-        placeholder = { Text("HH:mm") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true,
-        modifier = modifier
-    )
+    val context = LocalContext.current
+    val horaActual = runCatching { LocalTime.parse(hora) }.getOrDefault(LocalTime.of(8, 30))
+    Box(modifier) {
+        OutlinedTextField(
+            value = hora.formatoHora12(),
+            onValueChange = {},
+            label = { Text(etiqueta) },
+            placeholder = { Text("h:mm AM/PM") },
+            readOnly = true,
+            singleLine = true,
+            trailingIcon = { Icon(Icons.Default.AccessTime, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(Modifier.matchParentSize().clickable {
+            TimePickerDialog(
+                context,
+                { _, hourOfDay, minute -> cambiar("%02d:%02d".format(java.util.Locale.US, hourOfDay, minute)) },
+                horaActual.hour,
+                horaActual.minute,
+                false
+            ).show()
+        })
+    }
 }
 
 @Composable
@@ -295,7 +310,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                                         .minWithOrNull(compareBy(ReservaRemota::fecha, ReservaRemota::inicio))
                                         ?.let {
                                             Text(
-                                                "Próxima reserva · ${it.fecha} · ${it.inicio} a ${it.fin}",
+                                                "Próxima reserva · ${it.fecha} · ${it.inicio.formatoHora12()} a ${it.fin.formatoHora12()}",
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                         }
@@ -375,7 +390,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(reserva.sala, style = MaterialTheme.typography.titleMedium)
-                    Text("${reserva.fecha} · ${reserva.inicio} a ${reserva.fin}")
+                    Text("${reserva.fecha} · ${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}")
                     val nombreVisible = reserva.docenteNombre.ifBlank { if (reserva.propia) nombreDocente else "" }
                     val rutVisible = reserva.docenteRut.ifBlank { if (reserva.propia) rut else "" }
                     if (nombreVisible.isNotBlank()) Text("Docente: $nombreVisible")
@@ -413,7 +428,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             AlertDialog(
                 onDismissRequest = { reservaPorCancelar = null },
                 title = { Text("Cancelar reserva") },
-                text = { Text("${reserva.sala} · ${reserva.fecha} · ${reserva.inicio} a ${reserva.fin}") },
+                text = { Text("${reserva.sala} · ${reserva.fecha} · ${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}") },
                 confirmButton = {
                     Button(onClick = {
                         reservaPorCancelar = null
