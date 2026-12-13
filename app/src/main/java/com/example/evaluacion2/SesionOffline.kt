@@ -10,3 +10,13 @@ internal fun esServidorNoDisponible(error: Throwable): Boolean =
 // Convierte el rol guardado en el teléfono. Si no hay un valor válido, la cuenta queda sin rol.
 internal fun rolGuardado(valor: String?): RolRed =
     RolRed.entries.firstOrNull { it.name == valor } ?: RolRed.SIN_ROL
+
+// Texto de estado de una solicitud creada sin conexión. Es null cuando ya está en el servidor.
+internal fun etiquetaEnvioSolicitud(pendienteSubida: Boolean, errorSubida: String): String? = when {
+    !pendienteSubida -> null
+    errorSubida.isNotEmpty() -> "No se pudo enviar: $errorSubida"
+    else -> "Guardada en este teléfono · se enviará al volver la conexión"
+}
+
+internal fun textoSolicitudesGuardadas(cantidad: Int): String =
+    if (cantidad == 1) "1 solicitud guardada" else "$cantidad solicitudes guardadas"

@@ -69,7 +69,11 @@ data class SolicitudSala(
     val horaFin: String,    // Formato "HH:mm"
     @ColumnInfo(defaultValue = "''") val fecha: String = horaEscuela().toLocalDate().toString(),
     @ColumnInfo(defaultValue = "0") val aprobada: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val rechazada: Boolean = false
+    @ColumnInfo(defaultValue = "0") val rechazada: Boolean = false,
+    // Verdadero mientras la solicitud creada sin conexión espera subirse al servidor.
+    @ColumnInfo(defaultValue = "0") val pendienteSubida: Boolean = false,
+    // Motivo por el que el servidor no aceptó la solicitud. Vacío si no hubo error.
+    @ColumnInfo(defaultValue = "''") val errorSubida: String = ""
 )
 
 // Agrupa las consultas de cuentas usadas por el registro y la sesión.
@@ -137,6 +141,13 @@ interface SolicitudDao {
     @Query("SELECT * FROM solicitudes WHERE id = :id")
     suspend fun findById(id: Int): SolicitudSala?
 
+    @Query("""
+        SELECT * FROM solicitudes
+        WHERE pendienteSubida = 1 AND errorSubida = '' AND rechazada = 0 AND docenteRut = :rut
+        ORDER BY id
+    """)
+    suspend fun pendientesDeSubida(rut: String): List<SolicitudSala>
+
     @Query("SELECT * FROM solicitudes WHERE salaId = :salaId AND aprobada = 1")
     suspend fun aprobadasPorSala(salaId: Int): List<SolicitudSala>
 
@@ -166,7 +177,7 @@ interface SolicitudDao {
 
 @Database(
     entities = [User::class, StoredFile::class, Sala::class, SolicitudSala::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 // Declara las entidades Room y comparte una instancia de la base local.
@@ -216,6 +227,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val migracionEnvioPendiente = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE solicitudes ADD COLUMN pendienteSubida INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE solicitudes ADD COLUMN errorSubida TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         private val crearSalasPredefinidas = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 insertarSalasPredefinidas(db)
@@ -245,7 +263,10 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "app.db"
             )
-                .addMigrations(migracionSalasPredefinidas, migracionAprobaciones, migracionRechazos, migracionRestablecimiento)
+                .addMigrations(
+                    migracionSalasPredefinidas, migracionAprobaciones, migracionRechazos,
+                    migracionRestablecimiento, migracionEnvioPendiente
+                )
                 .addCallback(crearSalasPredefinidas)
                 .fallbackToDestructiveMigration()
                 .build()

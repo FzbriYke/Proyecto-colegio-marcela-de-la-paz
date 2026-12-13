@@ -425,6 +425,14 @@ fun SolicitudesScreen(vm: AppViewModel) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(etiquetaSolicitud(sol.aprobada, sol.rechazada))
+                                etiquetaEnvioSolicitud(sol.pendienteSubida, sol.errorSubida)?.let { envio ->
+                                    Text(
+                                        envio,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (sol.errorSubida.isNotEmpty()) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             if (rol == RolRed.INSPECTOR && !sol.rechazada) IconButton(enabled = salas.isNotEmpty(), onClick = {
                                 solicitudEditada = sol
@@ -470,7 +478,7 @@ fun SolicitudesScreen(vm: AppViewModel) {
             solicitud = editada,
             onDismiss = { showRequestDialog = false; solicitudEditada = null },
             onSuccess = {
-                val mensaje = if (editada == null) "Solicitud enviada para aprobación" else "Solicitud guardada"
+                val mensaje = if (editada == null) "Solicitud guardada. Se enviará cuando haya conexión" else "Solicitud guardada"
                 Toast.makeText(context, mensaje, Toast.LENGTH_SHORT).show()
                 showRequestDialog = false
                 solicitudEditada = null

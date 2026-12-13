@@ -111,24 +111,6 @@ private val tabs = listOf(
 fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val nav = rememberNavController()
     val rol by vm.rolRed.collectAsStateWithLifecycle()
-    val catalogoLocal by vm.catalogoLocal.collectAsStateWithLifecycle()
-    val rut by vm.userRut.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    LaunchedEffect(catalogoLocal, rut) {
-        if (!catalogoLocal || rol != RolRed.SIN_ROL) return@LaunchedEffect
-        if (Build.VERSION.SDK_INT >= 37 && RedApi.usaRedLocal &&
-            ContextCompat.checkSelfPermission(context, permisoRedLocal) != PackageManager.PERMISSION_GRANTED
-        ) return@LaunchedEffect
-        val token = vm.tokenReservas() ?: return@LaunchedEffect
-        val confirmado = try {
-            vm.consultarRol(token)
-        } catch (_: IOException) {
-            return@LaunchedEffect
-        } catch (_: IllegalArgumentException) {
-            return@LaunchedEffect
-        }
-        if (token == vm.tokenReservas()) vm.actualizarRol(confirmado)
-    }
     val pestañas = if (rol == RolRed.INSPECTOR) tabs + Tab("cuentas", "Cuentas", Icons.Default.Person) else tabs
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val title = pestañas.firstOrNull { it.route == route }?.label ?: ""
@@ -208,7 +190,15 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
     var reservasRed by remember { mutableStateOf(emptyList<ReservaRemota>()) }
     var busqueda by rememberSaveable { mutableStateOf("") }
 
-    LaunchedEffect(rut) {
+    val modoLocal by vm.modoLocal.collectAsStateWithLifecycle()
+
+    // Sin conexión se usan las salas guardadas; al volver internet se consulta de nuevo el servidor.
+    LaunchedEffect(rut, modoLocal) {
+        if (modoLocal) {
+            salasRed = emptyList()
+            reservasRed = emptyList()
+            return@LaunchedEffect
+        }
         vm.sincronizarSalasDesdeNube { }
         try {
             if (token != null) vm.actualizarRol(vm.consultarRol(token))
@@ -274,7 +264,6 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
                 )
             }
             IconButton(onClick = {
-                vm.seleccionarCatalogo(false)
                 navegar("reservas")
             }) {
                 Icon(Icons.Default.Notifications, contentDescription = "Ver solicitudes")
@@ -292,7 +281,6 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
 
         Button(
             onClick = {
-                vm.seleccionarCatalogo(false)
                 navegar("reservas")
             },
             modifier = Modifier.fillMaxWidth()
@@ -318,7 +306,6 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Reservas de hoy", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
-                    vm.seleccionarCatalogo(false)
                     navegar("reservas")
                 }) { Text("Ver todas") }
             }

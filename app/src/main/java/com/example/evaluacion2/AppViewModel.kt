@@ -6,12 +6,18 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
@@ -33,13 +39,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // Es verdadero cuando el servidor no respondió y la app usa los datos guardados en el teléfono.
     private val _sinConexion = MutableStateFlow(false)
     internal val sinConexion = _sinConexion.asStateFlow()
-    private val _catalogoLocal = MutableStateFlow(false)
-    internal val catalogoLocal = _catalogoLocal.asStateFlow()
-
-    internal fun seleccionarCatalogo(local: Boolean) {
-        _catalogoLocal.value = local
-    }
-
     // Solo el servicio de salas determina qué rol tiene la cuenta en red.
     internal fun actualizarRol(rol: RolRed) {
         _rolRed.value = rol
@@ -347,6 +346,105 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             initialValue = emptyList()
         )
 
+    // --- MODO SIN CONEXIÓN ---
+
+    // Verdadero cuando el teléfono tiene internet. Android avisa cada vez que cambia.
+    internal val enLinea: StateFlow<Boolean> = observarInternet(app)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, app.hayInternet())
+
+    // Las pantallas usan los datos guardados en el teléfono si no hay internet o si el servidor no responde.
+    internal val modoLocal: StateFlow<Boolean> = combine(enLinea, _sinConexion) { conInternet, servidorCaido ->
+        !conInternet || servidorCaido
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, !app.hayInternet())
+
+    // Solicitudes de esta cuenta guardadas en el teléfono que todavía no llegan al servidor.
+    internal val pendientesDeEnvio: StateFlow<Int> =
+        combine(db.solicitudDao().observeAll(), _userRut) { lista, rut ->
+            lista.count { it.pendienteSubida && it.errorSubida.isEmpty() && !it.rechazada && it.docenteRut == rut }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val envioEnCurso = Mutex()
+
+    // Mientras haya internet: confirma el servidor, actualiza las salas y sube lo que quedó guardado.
+    // Repite cada 20 segundos solo si hay algo pendiente o el servidor no respondió.
+    init {
+        viewModelScope.launch {
+            enLinea.collectLatest { conectado ->
+                if (!conectado) return@collectLatest
+                var primera = true
+                while (true) {
+                    if (primera || _sinConexion.value || hayPendientesDeEnvio()) cicloDeSincronizacion()
+                    primera = false
+                    delay(20_000)
+                }
+            }
+        }
+    }
+
+    private suspend fun hayPendientesDeEnvio(): Boolean {
+        val rut = _userRut.value
+        return rut.isNotBlank() && db.solicitudDao().pendientesDeSubida(rut).isNotEmpty()
+    }
+
+    private suspend fun cicloDeSincronizacion() {
+        val token = tokenReservas() ?: return
+        val rol = try {
+            consultarRol(token)
+        } catch (cancelado: CancellationException) {
+            throw cancelado
+        } catch (_: Exception) {
+            return
+        }
+        // Si el servidor no respondió, consultarRol dejó la marca de «sin conexión» y se reintenta después.
+        if (_sinConexion.value || token != tokenReservas()) return
+        actualizarRol(rol)
+        sincronizarSalasDesdeNube { }
+        if (rol == RolRed.DOCENTE) subirSolicitudesPendientes(token)
+    }
+
+    // Envía al servidor las solicitudes creadas sin conexión. Las aceptadas se quitan del teléfono porque
+    // pasan a verse en la lista en red. Si el servidor las rechaza, quedan marcadas con el motivo.
+    private suspend fun subirSolicitudesPendientes(token: String) {
+        if (!envioEnCurso.tryLock()) return
+        try {
+            val dao = db.solicitudDao()
+            val pendientes = dao.pendientesDeSubida(_userRut.value)
+            if (pendientes.isEmpty()) return
+            val remotas = RedApi.salas()
+            for (solicitud in pendientes) {
+                val remota = remotas.firstOrNull {
+                    normalizarNombreSala(it.nombre) == normalizarNombreSala(solicitud.salaNombre)
+                }
+                if (remota == null) {
+                    dao.update(solicitud.copy(errorSubida = "La sala ya no existe en el servidor."))
+                    continue
+                }
+                try {
+                    RedApi.reservar(
+                        remota.id, solicitud.fecha, solicitud.horaInicio, solicitud.horaFin,
+                        token, solicitud.docenteNombre, solicitud.docenteRut
+                    )
+                    dao.delete(solicitud)
+                } catch (cancelado: CancellationException) {
+                    throw cancelado
+                } catch (fallo: ApiException) {
+                    // Un error del servidor o de credenciales no es culpa de la solicitud: se reintenta luego.
+                    if (fallo.status >= 500 || fallo.status == 401 || fallo.status == 403) return
+                    dao.update(solicitud.copy(errorSubida = fallo.message ?: "El servidor rechazó la solicitud."))
+                } catch (_: IOException) {
+                    _sinConexion.value = true
+                    return
+                }
+            }
+        } catch (cancelado: CancellationException) {
+            throw cancelado
+        } catch (fallo: IOException) {
+            if (esServidorNoDisponible(fallo)) _sinConexion.value = true
+        } finally {
+            envioEnCurso.unlock()
+        }
+    }
+
     // Copia el catálogo de Neon a Room, actualiza capacidades y conserva las solicitudes locales.
     internal fun sincronizarSalasDesdeNube(onResult: (String?) -> Unit) {
         viewModelScope.launch {
@@ -565,7 +663,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     horaInicio = horaInicio,
                     horaFin = horaFin,
                     fecha = fecha.toString(),
-                    aprobada = anterior?.aprobada ?: false
+                    aprobada = anterior?.aprobada ?: false,
+                    // Una solicitud nueva queda en cola para subirse; al editarla se conserva el estado y se reintenta.
+                    pendienteSubida = anterior?.pendienteSubida ?: true,
+                    errorSubida = ""
                 )
                 if (solicitud == null) dao.insert(nueva)
                 else if (dao.update(nueva) == 0) return@withTransaction "La solicitud ya no existe."

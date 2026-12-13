@@ -82,36 +82,42 @@ internal fun BotonesDecisionReserva(
     }
 }
 
+// Elige sola entre la lista en red (con internet) y la guardada en el teléfono (sin conexión).
 @Composable
 internal fun ReservasScreen(vm: AppViewModel) {
-    val locales by vm.catalogoLocal.collectAsStateWithLifecycle()
-    LaunchedEffect(locales) {
-        if (locales) vm.sincronizarSalasDesdeNube { }
-    }
+    val local by vm.modoLocal.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        SelectorCatalogo(locales, vm::seleccionarCatalogo)
-        if (locales) SolicitudesScreen(vm) else ReservasRedScreen(vm)
+        AvisoDeConexion(vm, local)
+        if (local) SolicitudesScreen(vm) else ReservasRedScreen(vm)
     }
 }
 
 @Composable
 internal fun CatalogoSalasScreen(vm: AppViewModel) {
-    val locales by vm.catalogoLocal.collectAsStateWithLifecycle()
+    val local by vm.modoLocal.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        SelectorCatalogo(locales, vm::seleccionarCatalogo)
-        if (locales) SalasScreen(vm) else ReservasRedScreen(vm, soloSalas = true)
+        AvisoDeConexion(vm, local)
+        if (local) SalasScreen(vm) else ReservasRedScreen(vm, soloSalas = true)
     }
 }
 
+// Informa en qué modo está la app y cuántas solicitudes esperan para subirse.
 @Composable
-private fun SelectorCatalogo(locales: Boolean, seleccionar: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        FilterChip(selected = !locales, onClick = { seleccionar(false) }, label = { Text("En red") })
-        FilterChip(selected = locales, onClick = { seleccionar(true) }, label = { Text("En este dispositivo") })
-    }
+private fun AvisoDeConexion(vm: AppViewModel, local: Boolean) {
+    val pendientes by vm.pendientesDeEnvio.collectAsStateWithLifecycle()
+    val texto = when {
+        local && pendientes > 0 ->
+            "Sin conexión · ${textoSolicitudesGuardadas(pendientes)} en este teléfono. Se enviarán al volver internet."
+        local -> "Sin conexión · se muestran los datos guardados en este teléfono."
+        pendientes > 0 -> "Enviando ${textoSolicitudesGuardadas(pendientes)}…"
+        else -> null
+    } ?: return
+    Text(
+        texto,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+    )
 }
 
 // Gestiona el formulario por fecha y mantiene sincronizadas las listas en red.

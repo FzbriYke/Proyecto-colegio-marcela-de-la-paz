@@ -23,4 +23,21 @@ class SesionOfflineTest {
         assertEquals(RolRed.SIN_ROL, rolGuardado(null))
         assertEquals(RolRed.SIN_ROL, rolGuardado("ADMIN"))
     }
+
+    @Test
+    fun describeElEstadoDeEnvioDeUnaSolicitudGuardadaSinConexion() {
+        assertEquals(null, etiquetaEnvioSolicitud(false, ""))
+        assertEquals(null, etiquetaEnvioSolicitud(false, "error viejo"))
+        assertEquals(
+            "Guardada en este teléfono · se enviará al volver la conexión",
+            etiquetaEnvioSolicitud(true, "")
+        )
+        assertEquals("No se pudo enviar: La sala ya está reservada", etiquetaEnvioSolicitud(true, "La sala ya está reservada"))
+    }
+
+    @Test
+    fun cuentaLasSolicitudesGuardadasEnSingularOPlural() {
+        assertEquals("1 solicitud guardada", textoSolicitudesGuardadas(1))
+        assertEquals("3 solicitudes guardadas", textoSolicitudesGuardadas(3))
+    }
 }
