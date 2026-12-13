@@ -1,6 +1,7 @@
 package cl.marcelapaz;
 
 import java.util.UUID;
+import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +30,11 @@ class CuentasController {
     @PostMapping("/login")
     Cuentas.Sesion entrar(@RequestBody Ingreso entrada) {
         return cuentas.entrar(entrada.correo(), entrada.clave());
+    }
+
+    @GetMapping
+    List<Cuentas.CuentaPublica> listar(@RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
+        return cuentas.listar(token);
     }
 
     @PutMapping("/rol")

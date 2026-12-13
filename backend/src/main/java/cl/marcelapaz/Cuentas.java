@@ -6,6 +6,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
 import java.util.Base64;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -21,6 +23,7 @@ class Cuentas {
     // La clave se guarda con sal (PBKDF2). El token es la credencial interna que usan los demás servicios.
     record Cuenta(String rut, String nombre, String correo, String clave, UUID token) {}
     record Sesion(UUID token, String rut, String nombre, String correo, Roles.Rol rol) {}
+    record CuentaPublica(String rut, String nombre, String correo, Roles.Rol rol) {}
 
     private final ColeccionJson<Cuenta> archivo;
     private final Roles roles;
@@ -73,6 +76,15 @@ class Cuentas {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Correo o contraseña incorrectos");
         }
         return sesion(cuenta, false);
+    }
+
+    // Devuelve datos básicos de las cuentas solo al Inspector; nunca incluye hashes ni credenciales.
+    List<CuentaPublica> listar(UUID inspector) {
+        roles.exigir(inspector, Roles.Rol.INSPECTOR);
+        return archivo.leer().stream()
+            .map(cuenta -> new CuentaPublica(cuenta.rut(), cuenta.nombre(), cuenta.correo(), roles.consultar(cuenta.token())))
+            .sorted(Comparator.comparing(CuentaPublica::nombre, String.CASE_INSENSITIVE_ORDER))
+            .toList();
     }
 
     // El Inspector cambia el rol escribiendo el RUT de la persona, sin pegar credenciales.

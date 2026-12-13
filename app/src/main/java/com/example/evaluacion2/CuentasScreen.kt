@@ -11,12 +11,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,26 +33,81 @@ import java.io.IOException
 
 @Composable
 internal fun CuentasScreen(vm: AppViewModel) {
-    val cuentas by remember(vm) { vm.cuentas() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val cuentasLocales by remember(vm) { vm.cuentas() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val token = remember(vm) { vm.tokenReservas() }
     val scope = rememberCoroutineScope()
     var cuentaEditada by remember { mutableStateOf<User?>(null) }
     var rutRol by remember { mutableStateOf<String?>(null) }
     var mensaje by remember { mutableStateOf<String?>(null) }
+    var cuentasServidor by remember(token) { mutableStateOf<List<CuentaRemota>?>(null) }
+    var cargandoServidor by remember { mutableStateOf(false) }
+    var errorServidor by remember { mutableStateOf<String?>(null) }
+
+    suspend fun cargarCuentas() {
+        if (token == null) {
+            errorServidor = "Inicia sesión como Inspector para consultar las cuentas."
+            cuentasServidor = null
+            return
+        }
+        cargandoServidor = true
+        errorServidor = null
+        try {
+            cuentasServidor = RedApi.cuentas(token)
+        } catch (error: ApiException) {
+            cuentasServidor = null
+            errorServidor = error.message ?: "No se pudieron cargar las cuentas."
+        } catch (_: IOException) {
+            cuentasServidor = null
+            errorServidor = "No se pudo conectar con el servicio de cuentas."
+        } finally {
+            cargandoServidor = false
+        }
+    }
+
+    LaunchedEffect(token) { cargarCuentas() }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Cuentas creadas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(enabled = !cargandoServidor, onClick = { scope.launch { cargarCuentas() } }) {
+                    Text("Actualizar")
+                }
+            }
             Button(onClick = { rutRol = "" }) { Text("Asignar rol por RUT") }
             mensaje?.let { Text(it) }
-            Text("Cuentas de este dispositivo", style = MaterialTheme.typography.titleLarge)
+            errorServidor?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (cargandoServidor) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (cuentasServidor == null) {
+                Text("Se muestran las cuentas guardadas en este dispositivo mientras no se pueda consultar el servidor.")
+            }
         }
-        items(cuentas, key = { it.id }) { cuenta ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(cuenta.name, style = MaterialTheme.typography.titleMedium)
-                    Text(cuenta.email)
-                    Row {
-                        TextButton(onClick = { cuentaEditada = cuenta }) { Text("Editar cuenta") }
+        val listaRemota = cuentasServidor
+        if (listaRemota != null) {
+            if (listaRemota.isEmpty()) item { Text("Todavía no hay cuentas registradas en el servidor.") }
+            items(listaRemota, key = { it.rut }) { cuenta ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(cuenta.nombre, style = MaterialTheme.typography.titleMedium)
+                        Text(cuenta.correo)
+                        Text("RUT: ${cuenta.rut}")
+                        Text("Rol: ${cuenta.rol.etiquetaCuenta()}")
                         TextButton(onClick = { rutRol = cuenta.rut }) { Text("Cambiar rol") }
+                    }
+                }
+            }
+        } else {
+            if (cuentasLocales.isEmpty()) item { Text("No hay cuentas guardadas en este dispositivo.") }
+            items(cuentasLocales, key = { it.id }) { cuenta ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(cuenta.name, style = MaterialTheme.typography.titleMedium)
+                        Text(cuenta.email)
+                        Text("RUT: ${cuenta.rut}")
+                        Row {
+                            TextButton(onClick = { cuentaEditada = cuenta }) { Text("Editar cuenta") }
+                            TextButton(onClick = { rutRol = cuenta.rut }) { Text("Cambiar rol") }
+                        }
                     }
                 }
             }
@@ -96,7 +153,11 @@ internal fun CuentasScreen(vm: AppViewModel) {
                     }
                 }
             },
-            onSuccess = { mensaje = "Rol actualizado"; rutRol = null },
+            onSuccess = {
+                mensaje = "Rol actualizado"
+                rutRol = null
+                scope.launch { cargarCuentas() }
+            },
             scope = scope
         ) {
             if (inicial.isEmpty()) {
@@ -110,6 +171,12 @@ internal fun CuentasScreen(vm: AppViewModel) {
             }
         }
     }
+}
+
+private fun RolRed.etiquetaCuenta(): String = when (this) {
+    RolRed.DOCENTE -> "Docente"
+    RolRed.INSPECTOR -> "Inspector"
+    RolRed.SIN_ROL -> "Sin rol"
 }
 
 @Composable

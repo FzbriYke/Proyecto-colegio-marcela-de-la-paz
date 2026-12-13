@@ -25,6 +25,7 @@ internal data class ReservaRemota(
     val docenteNombre: String,
     val docenteRut: String
 )
+internal data class CuentaRemota(val rut: String, val nombre: String, val correo: String, val rol: RolRed)
 
 // Centraliza las URL y convierte las respuestas JSON en datos para Compose.
 internal enum class RolRed { DOCENTE, INSPECTOR, SIN_ROL }
@@ -54,6 +55,11 @@ internal object RedApi {
         request(BuildConfig.SALAS_URL + "/api/cuentas/login", "POST",
             JSONObject().put("correo", correo).put("clave", clave), lecturaMs = ESPERA_CUENTAS)
     )
+
+    // Lista las cuentas registradas; el servidor exige el rol Inspector.
+    suspend fun cuentas(token: String): List<CuentaRemota> = array(BuildConfig.SALAS_URL + "/api/cuentas", token).map {
+        CuentaRemota(it.getString("rut"), it.getString("nombre"), it.getString("correo"), RolRed.valueOf(it.getString("rol")))
+    }
 
     // Crea la cuenta en el servidor. La credencial opcional conserva el rol de una cuenta que ya existía en el teléfono.
     suspend fun registrarCuenta(rut: String, nombre: String, correo: String, clave: String, credencial: String? = null): SesionRemota {

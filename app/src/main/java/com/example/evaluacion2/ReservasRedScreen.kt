@@ -253,11 +253,23 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             Spacer(Modifier.height(8.dp))
             Text(instante.etiquetaHoraEscuela(), style = MaterialTheme.typography.labelMedium)
             Spacer(Modifier.height(8.dp))
-            if (!accesoLocal) {
-                Button(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
-            } else {
-                OutlinedButton(enabled = !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
-                    Text("Actualizar")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!accesoLocal) {
+                    Button(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
+                } else {
+                    OutlinedButton(enabled = !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
+                        Text("Actualizar")
+                    }
+                }
+                if (inspector) {
+                    Button(enabled = accesoLocal && token != null && !cargando, onClick = {
+                        salaEditada = null
+                        mostrarSala = true
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Añadir sala")
+                    }
                 }
             }
             if (cargando) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -331,6 +343,17 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 }
             }
         }
+        if (mostrarSala && inspector && token != null) {
+            NuevaSalaRedDialog(salaEditada, onDismiss = { mostrarSala = false }, onSubmit = { nombre, capacidad, ubicacion ->
+                mostrarSala = false
+                scope.launch {
+                    ejecutar {
+                        RedApi.guardarSala(salaEditada?.id, nombre, capacidad, ubicacion, token)
+                        actualizar()
+                    }
+                }
+            })
+        }
         return
     }
 
@@ -343,12 +366,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = accesoLocal && !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
                     Text("Actualizar")
-                }
-                if (inspector) Button(enabled = accesoLocal && !cargando, onClick = {
-                    salaEditada = null
-                    mostrarSala = true
-                }) {
-                    Text("Agregar sala")
                 }
             }
             if (!accesoLocal) {
