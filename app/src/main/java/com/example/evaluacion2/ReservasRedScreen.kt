@@ -169,6 +169,8 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     var salaEditada by remember { mutableStateOf<SalaRemota?>(null) }
     var reservaEditada by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorCancelar by remember { mutableStateOf<ReservaRemota?>(null) }
+    var reservaPorRechazar by remember { mutableStateOf<ReservaRemota?>(null) }
+    var motivoRechazo by rememberSaveable { mutableStateOf("") }
 
     // Carga los dos catálogos y conserva la sala seleccionada si sigue disponible.
     suspend fun actualizar() {
@@ -415,14 +417,21 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                         Text("RUT verificado: $rutVisible", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada))
+                    if (reserva.rechazada && reserva.motivoRechazo.isNotBlank() && (inspector || reserva.propia)) {
+                        Text("Motivo del rechazo: ${reserva.motivoRechazo}", style = MaterialTheme.typography.bodyMedium)
+                    }
                     if (inspector && !reserva.aprobada && !reserva.rechazada && token != null) {
                         BotonesDecisionReserva(habilitados = !cargando) { aprobar ->
-                            scope.launch {
-                                ejecutar {
-                                    RedApi.resolverReserva(reserva.id, aprobar, token)
-                                    if (!aprobar && reservaEditada?.id == reserva.id) reservaEditada = null
-                                    actualizar()
+                            if (aprobar) {
+                                scope.launch {
+                                    ejecutar {
+                                        RedApi.resolverReserva(reserva.id, true, token)
+                                        actualizar()
+                                    }
                                 }
+                            } else {
+                                motivoRechazo = ""
+                                reservaPorRechazar = reserva
                             }
                         }
                     }
@@ -438,6 +447,46 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 }
             }
         }
+    }
+
+    reservaPorRechazar?.let { reserva ->
+        AlertDialog(
+            onDismissRequest = { if (!cargando) reservaPorRechazar = null },
+            title = { Text("Rechazar solicitud") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Escribe el motivo. El docente lo verá junto con la notificación.")
+                    OutlinedTextField(
+                        value = motivoRechazo,
+                        onValueChange = { motivoRechazo = it },
+                        label = { Text("Motivo del rechazo") },
+                        enabled = !cargando,
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !cargando && motivoRechazo.isNotBlank() && token != null,
+                    onClick = {
+                        val tokenActual = token ?: return@Button
+                        scope.launch {
+                            ejecutar {
+                                RedApi.resolverReserva(reserva.id, false, tokenActual, motivoRechazo.trim())
+                                reservaPorRechazar = null
+                                if (reservaEditada?.id == reserva.id) reservaEditada = null
+                                motivoRechazo = ""
+                                actualizar()
+                            }
+                        }
+                    }
+                ) { Text("Rechazar") }
+            },
+            dismissButton = {
+                TextButton(enabled = !cargando, onClick = { reservaPorRechazar = null }) { Text("Volver") }
+            }
+        )
     }
 
     reservaPorCancelar?.let { reserva ->

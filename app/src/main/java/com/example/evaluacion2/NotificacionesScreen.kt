@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,7 +31,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-internal fun NotificacionesScreen(vm: AppViewModel) {
+internal fun NotificacionesScreen(vm: AppViewModel, onNoLeidasChanged: (Int) -> Unit = {}) {
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val token = remember(rut) { vm.tokenReservas() }
     var lista by remember { mutableStateOf<List<NotificacionRemota>>(emptyList()) }
@@ -46,6 +46,7 @@ internal fun NotificacionesScreen(vm: AppViewModel) {
         }
         try {
             lista = RedApi.notificaciones(token)
+            onNoLeidasChanged(lista.count { !it.leida })
             error = null
         } catch (e: Exception) {
             error = e.message ?: "No se pudieron cargar las notificaciones."
@@ -64,7 +65,10 @@ internal fun NotificacionesScreen(vm: AppViewModel) {
             Text("Notificaciones", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f))
             TextButton(onClick = { vm.recargarNotificaciones { nuevas, fallo ->
-                if (nuevas != null) lista = nuevas
+                if (nuevas != null) {
+                    lista = nuevas
+                    onNoLeidasChanged(nuevas.count { !it.leida })
+                }
                 error = fallo
                 cargando = false
             } }) { Text("Actualizar") }
@@ -77,7 +81,14 @@ internal fun NotificacionesScreen(vm: AppViewModel) {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(lista, key = { it.id }) { aviso ->
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth().clickable(enabled = !aviso.leida) {
+                        vm.marcarNotificacionLeida(aviso.id) { fallo ->
+                            if (fallo == null) {
+                                lista = lista.map { if (it.id == aviso.id) it.copy(leida = true) else it }
+                                onNoLeidasChanged(lista.count { !it.leida })
+                            } else error = fallo
+                        }
+                    }) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(aviso.titulo, style = MaterialTheme.typography.titleMedium,
@@ -86,15 +97,6 @@ internal fun NotificacionesScreen(vm: AppViewModel) {
                             }
                             Text(aviso.mensaje)
                             Text(aviso.fechaLegible(), style = MaterialTheme.typography.bodySmall)
-                            if (!aviso.leida) {
-                                Button(onClick = {
-                                    vm.marcarNotificacionLeida(aviso.id) { fallo ->
-                                        if (fallo == null) lista = lista.map {
-                                            if (it.id == aviso.id) it.copy(leida = true) else it
-                                        } else error = fallo
-                                    }
-                                }) { Text("Marcar como leída") }
-                            }
                         }
                     }
                 }

@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableRestaurant
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -116,6 +118,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
     val rol by vm.rolRed.collectAsStateWithLifecycle()
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val token = remember(rut) { vm.tokenReservas() }
+    var notificacionesSinLeer by remember { mutableStateOf(0) }
     val pestañas = if (rol == RolRed.INSPECTOR) tabs + Tab("cuentas", "Cuentas", Icons.Default.Person) else tabs
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     LaunchedEffect(solicitudAbrirNotificaciones) {
@@ -130,6 +133,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
         while (true) {
             try {
                 val avisos = RedApi.notificaciones(token)
+                notificacionesSinLeer = avisos.count { !it.leida }
                 if (!primeraConsulta) {
                     avisos.filterNot { it.id in conocidas }.forEach { mostrarNotificacionLocal(context, it) }
                 }
@@ -185,6 +189,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
             composable("inicio") {
                 InicioScreen(
                     vm = vm,
+                    notificacionesSinLeer = notificacionesSinLeer,
                     navegar = { destino ->
                         nav.navigate(destino) {
                             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -194,7 +199,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
                     }
                 )
             }
-            composable("notificaciones") { NotificacionesScreen(vm) }
+            composable("notificaciones") { NotificacionesScreen(vm) { notificacionesSinLeer = it } }
             composable("reservas") { ReservasScreen(vm) }
             composable("salas") { CatalogoSalasScreen(vm) }
             composable("perfil") { ProfileScreen(vm, onLogout) }
@@ -206,7 +211,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
 }
 
 @Composable
-private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
+private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: (String) -> Unit) {
     val context = LocalContext.current
     val solicitarPermiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val nombre by vm.userName.collectAsStateWithLifecycle()
@@ -307,10 +312,14 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
                     style = MaterialTheme.typography.bodyLarge
                 )
             }
-            IconButton(onClick = {
-                navegar("notificaciones")
-            }) {
-                Icon(Icons.Default.Notifications, contentDescription = "Ver notificaciones")
+            IconButton(onClick = { navegar("notificaciones") }) {
+                BadgedBox(badge = {
+                    if (notificacionesSinLeer > 0) {
+                        Badge { Text(if (notificacionesSinLeer > 99) "99+" else notificacionesSinLeer.toString()) }
+                    }
+                }) {
+                    Icon(Icons.Default.Notifications, contentDescription = "Ver notificaciones sin leer")
+                }
             }
         }
 

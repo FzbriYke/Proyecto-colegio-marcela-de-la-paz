@@ -23,7 +23,8 @@ internal data class ReservaRemota(
     val aprobada: Boolean,
     val rechazada: Boolean,
     val docenteNombre: String,
-    val docenteRut: String
+    val docenteRut: String,
+    val motivoRechazo: String
 )
 internal data class CuentaRemota(val rut: String, val nombre: String, val correo: String, val rol: RolRed)
 internal data class NotificacionRemota(
@@ -106,7 +107,7 @@ internal object RedApi {
         ReservaRemota(it.getString("id"), it.getString("salaId"), it.getString("sala"), it.getString("fecha"),
             it.getString("inicio"), it.getString("fin"), it.getBoolean("propia"),
             it.optBoolean("aprobada", true), it.optBoolean("rechazada"),
-            it.optString("docenteNombre", ""), it.optString("docenteRut", ""))
+            it.optString("docenteNombre", ""), it.optString("docenteRut", ""), it.optString("motivoRechazo", ""))
     }
 
     suspend fun notificaciones(token: String): List<NotificacionRemota> =
@@ -142,9 +143,10 @@ internal object RedApi {
                 .put("docenteNombre", docenteNombre).put("docenteRut", docenteRut), token)
     }
 
-    suspend fun resolverReserva(id: String, aprobar: Boolean, token: String) {
+    suspend fun resolverReserva(id: String, aprobar: Boolean, token: String, motivo: String? = null) {
         val accion = if (aprobar) "aprobar" else "rechazar"
-        request(BuildConfig.RESERVAS_URL + "/api/reservas/$id/$accion", "PUT", token = token)
+        val cuerpo = if (aprobar) null else JSONObject().put("motivo", motivo.orEmpty())
+        request(BuildConfig.RESERVAS_URL + "/api/reservas/$id/$accion", "PUT", body = cuerpo, token = token)
     }
 
     // Solicita la cancelación con la credencial de quien creó la reserva.

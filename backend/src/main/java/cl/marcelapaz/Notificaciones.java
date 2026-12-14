@@ -56,9 +56,14 @@ class Notificaciones {
 
     void respuestaReserva(UUID docente, boolean aprobada, String sala, String fecha, String inicio,
                           String fin, UUID reservaId) {
+        respuestaReserva(docente, aprobada, sala, fecha, inicio, fin, reservaId, null);
+    }
+
+    void respuestaReserva(UUID docente, boolean aprobada, String sala, String fecha, String inicio,
+                          String fin, UUID reservaId, String motivoRechazo) {
         enviar(List.of(docente), aprobada ? "Reserva aceptada" : "Reserva rechazada",
             "Tu solicitud para " + sala + " el " + fecha + " de " + inicio + " a " + fin
-                + (aprobada ? " fue aceptada." : " fue rechazada."),
+                + (aprobada ? " fue aceptada." : " fue rechazada. Motivo: " + motivoRechazo),
             aprobada ? "ACEPTADA" : "RECHAZADA", reservaId);
     }
 

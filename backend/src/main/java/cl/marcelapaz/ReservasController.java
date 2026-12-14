@@ -7,6 +7,7 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.beans.factory.annotation.Autowired;
+
 @Profile("reservas")
 @RestController
 // Publica el calendario compartido desde el perfil reservas.
@@ -38,7 +39,8 @@ class ReservasController {
         }
     }
     // Persiste el token con la reserva. La respuesta pública omite el token.
-    record Registro(Reserva reserva, UUID propietario, Boolean aprobada, Boolean rechazada) {
+    record Registro(Reserva reserva, UUID propietario, Boolean aprobada, Boolean rechazada,
+                    String motivoRechazo) {
         boolean confirmada() {
             return !Boolean.FALSE.equals(aprobada);
         }
@@ -49,7 +51,8 @@ class ReservasController {
     }
     record ReservaVisible(UUID id, UUID salaId, String sala, String fecha, String inicio, String fin,
                           boolean propia, boolean aprobada, boolean rechazada,
-                          String docenteNombre, String docenteRut) {}
+                          String docenteNombre, String docenteRut, String motivoRechazo) {}
+    record Rechazo(String motivo) {}
 
     private final ColeccionJson<Registro> archivo;
     private final RestClient salas;
@@ -67,9 +70,10 @@ class ReservasController {
         factory.setReadTimeout(Duration.ofSeconds(4));
         salas = RestClient.builder().baseUrl(salasUrl).requestFactory(factory).build();
     }
+
+    // Mantiene el constructor que utilizan las pruebas unitarias del backend.
     ReservasController(String salasUrl, Almacenes almacenes, Roles roles) {
-        this(salasUrl, almacenes, roles,
-                new Notificaciones(almacenes, roles, new Cuentas(almacenes, roles)));
+        this(salasUrl, almacenes, roles, new Notificaciones(almacenes, roles, new Cuentas(almacenes, roles)));
     }
 
     // Muestra los bloques y marca como propios los que coinciden con la cabecera del usuario.
@@ -84,7 +88,7 @@ class ReservasController {
             return new ReservaVisible(reserva.id(), reserva.salaId(), reserva.sala(), reserva.fecha(),
                 reserva.inicio(), reserva.fin(), propia, registro.confirmada(),
                 registro.fueRechazada(), reserva.docenteNombre(),
-                inspector || propia ? reserva.docenteRut() : "");
+                inspector || propia ? reserva.docenteRut() : "", registro.motivoRechazo());
         }).toList();
     }
 
@@ -95,7 +99,7 @@ class ReservasController {
         roles.exigir(token, Roles.Rol.DOCENTE);
         Reserva creada = archivo.modificar(reservas -> {
             var nueva = validar(UUID.randomUUID(), entrada, reservas);
-            reservas.add(new Registro(nueva, token, false, false));
+            reservas.add(new Registro(nueva, token, false, false, null));
             return nueva;
         });
         notificaciones.nuevaSolicitud(creada.docenteNombre(), creada.sala(), creada.fecha(),
@@ -114,7 +118,7 @@ class ReservasController {
             var cambio = new NuevaReserva(entrada.salaId(), entrada.fecha(), entrada.inicio(), entrada.fin(),
                 reservaAnterior.docenteNombre(), reservaAnterior.docenteRut());
             var nueva = validar(id, cambio, reservas);
-            reservas.set(reservas.indexOf(anterior), new Registro(nueva, anterior.propietario(), anterior.confirmada(), false));
+            reservas.set(reservas.indexOf(anterior), new Registro(nueva, anterior.propietario(), anterior.confirmada(), false, null));
             return nueva;
         });
     }
@@ -134,7 +138,7 @@ class ReservasController {
                 LocalTime.parse(reserva.inicio()), LocalTime.parse(reserva.fin()),
                 reserva.docenteNombre(), reserva.docenteRut());
             validar(id, entrada, reservas);
-            reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false));
+            reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false, null));
             aprobada[0] = registro;
             return null;
         });
@@ -147,15 +151,17 @@ class ReservasController {
 
     @PutMapping("/{id}/rechazar")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    synchronized void rechazar(@PathVariable UUID id,
+    synchronized void rechazar(@PathVariable UUID id, @RequestBody(required = false) Rechazo entrada,
                                @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
+        String motivo = entrada == null || entrada.motivo() == null ? "" : entrada.motivo().trim();
+        if (motivo.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Indica el motivo del rechazo");
         Registro[] rechazada = new Registro[1];
         archivo.modificar(reservas -> {
             var registro = buscar(id, reservas);
             if (registro.confirmada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La reserva ya está aprobada");
             if (!registro.fueRechazada()) {
-                reservas.set(reservas.indexOf(registro), new Registro(registro.reserva(), registro.propietario(), false, true));
+                reservas.set(reservas.indexOf(registro), new Registro(registro.reserva(), registro.propietario(), false, true, motivo));
                 rechazada[0] = registro;
             }
             return null;
@@ -163,7 +169,7 @@ class ReservasController {
         if (rechazada[0] != null) {
             var reserva = rechazada[0].reserva();
             notificaciones.respuestaReserva(rechazada[0].propietario(), false, reserva.sala(), reserva.fecha(),
-                reserva.inicio(), reserva.fin(), reserva.id());
+                reserva.inicio(), reserva.fin(), reserva.id(), motivo);
         }
     }
 
