@@ -366,12 +366,21 @@ private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: 
             if (reservasDeHoy.isEmpty()) {
                 Text("No hay reservas para hoy.")
             } else {
-                reservasDeHoy.take(3).forEach { reserva ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(reserva.sala, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}")
-                            Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    reservasDeHoy.forEach { reserva ->
+                        Card(
+                            modifier = Modifier.width(278.dp),
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada),
+                                    style = MaterialTheme.typography.labelLarge)
+                                Text(reserva.sala, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}")
+                            }
                         }
                     }
                 }

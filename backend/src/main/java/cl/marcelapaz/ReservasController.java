@@ -173,6 +173,11 @@ class ReservasController {
         }
     }
 
+    // Conserva la firma usada por las pruebas y llamadas internas antiguas.
+    synchronized void rechazar(UUID id, UUID token) {
+        rechazar(id, new Rechazo("Rechazo sin motivo especificado"), token);
+    }
+
     private Registro buscar(UUID id, List<Registro> reservas) {
         return reservas.stream().filter(r -> r.reserva().id().equals(id)).findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "La solicitud no existe"));
