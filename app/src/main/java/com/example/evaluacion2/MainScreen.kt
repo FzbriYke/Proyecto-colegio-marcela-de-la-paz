@@ -21,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -72,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -267,6 +270,7 @@ private fun InicioScreen(
     val horaActual = ahora.toLocalTime().toString().take(5)
     var salasRed by remember { mutableStateOf(emptyList<SalaRemota>()) }
     var reservasRed by remember { mutableStateOf(emptyList<ReservaRemota>()) }
+    var salaSeleccionada by remember { mutableStateOf<SalaInicioCard?>(null) }
 
     val modoLocal by vm.modoLocal.collectAsStateWithLifecycle()
 
@@ -314,18 +318,32 @@ private fun InicioScreen(
     }
     val reservasDeHoy = reservasRed.filter { it.fecha == hoy }.sortedBy { it.inicio }
     val tarjetasSalas = salasInicio.map { sala ->
-        val ocupada = if (sala.idRed != null) {
-            reservasRed.any {
-                it.aprobada && it.salaId == sala.idRed && it.fecha == hoy &&
-                    horaActual >= it.inicio && horaActual < it.fin
+        val reservaRedActual = if (sala.idRed != null) reservasRed.firstOrNull {
+            it.aprobada && !it.rechazada && it.salaId == sala.idRed && it.fecha == hoy &&
+                horaActual >= it.inicio && horaActual < it.fin
+        } else {
+            null
+        }
+        val reservaLocalActual = if (sala.idRed == null && sala.idLocal != null) {
+            solicitudesLocales.firstOrNull {
+                it.salaId == sala.idLocal && it.aprobada && !it.rechazada && it.fecha == hoy &&
+                    horaActual >= it.horaInicio && horaActual < it.horaFin
             }
         } else {
-            val local = salasLocales.firstOrNull { it.id == sala.idLocal }
-            local != null && estadoSalaLocal(
-                solicitudesLocales.filter { it.salaId == local.id }, ahora, local.restablecidaEn
-            ) == EstadoSalaLocal.OCUPADA
+            null
         }
-        SalaInicioCard(sala, ocupada)
+        val local = sala.idLocal?.let { id -> salasLocales.firstOrNull { it.id == id } }
+        SalaInicioCard(
+            sala = sala,
+            ocupada = reservaRedActual != null || reservaLocalActual != null ||
+                (local != null && estadoSalaLocal(
+                    solicitudesLocales.filter { it.salaId == local.id }, ahora, local.restablecidaEn
+                ) == EstadoSalaLocal.OCUPADA),
+            horario = reservaRedActual?.let { "${it.inicio.formatoHora12()} a ${it.fin.formatoHora12()}" }
+                ?: reservaLocalActual?.let { "${it.horaInicio.formatoHora12()} a ${it.horaFin.formatoHora12()}" },
+            docente = reservaRedActual?.docenteNombre?.takeIf { it.isNotBlank() }
+                ?: reservaLocalActual?.docenteNombre?.takeIf { it.isNotBlank() }
+        )
     }
 
     Column(
@@ -375,13 +393,15 @@ private fun InicioScreen(
         SeccionSalasInicio(
             titulo = "Salas disponibles",
             salas = tarjetasSalas.filterNot { it.ocupada },
-            mensajeVacio = "No hay salas disponibles ahora."
+            mensajeVacio = "No hay salas disponibles ahora.",
+            onSalaClick = { salaSeleccionada = it }
         )
 
         SeccionSalasInicio(
             titulo = "Salas ocupadas",
             salas = tarjetasSalas.filter { it.ocupada },
-            mensajeVacio = "No hay salas ocupadas ahora."
+            mensajeVacio = "No hay salas ocupadas ahora.",
+            onSalaClick = { salaSeleccionada = it }
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -402,7 +422,23 @@ private fun InicioScreen(
                     reservasDeHoy.forEach { reserva ->
                         Card(
                             modifier = Modifier.width(278.dp),
-                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            border = BorderStroke(
+                                2.dp,
+                                when {
+                                    reserva.rechazada -> MaterialTheme.colorScheme.error
+                                    !reserva.aprobada -> Color(0xFF1976D2)
+                                    else -> Color(0xFF388E3C)
+                                }
+                            ),
+                            colors = CardDefaults.cardColors(
+                                containerColor = when {
+                                    reserva.rechazada -> MaterialTheme.colorScheme.errorContainer
+                                    !reserva.aprobada -> if (isSystemInDarkTheme()) Color(0xFF162A43) else Color(0xFFE3F2FD)
+                                    isSystemInDarkTheme() -> Color(0xFF183A25)
+                                    else -> Color(0xFFE2F3E7)
+                                }
+                            ),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(etiquetaSolicitud(reserva.aprobada, reserva.rechazada),
@@ -417,6 +453,36 @@ private fun InicioScreen(
         }
         Spacer(Modifier.height(8.dp))
     }
+
+    salaSeleccionada?.let { seleccionada ->
+        AlertDialog(
+            onDismissRequest = { salaSeleccionada = null },
+            title = { Text(seleccionada.sala.nombre) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (seleccionada.ocupada) "Ocupada ahora" else "Disponible ahora",
+                        fontWeight = FontWeight.Bold,
+                        color = if (seleccionada.ocupada) MaterialTheme.colorScheme.error
+                        else if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32)
+                    )
+                    Text("Capacidad: ${if (seleccionada.sala.capacidad > 0) "${seleccionada.sala.capacidad} personas" else "por confirmar"}")
+                    if (seleccionada.sala.ubicacion.isNotBlank()) {
+                        Text("Ubicación: ${seleccionada.sala.ubicacion}")
+                    }
+                    if (seleccionada.ocupada) {
+                        Text("Horario: ${seleccionada.horario ?: "No disponible"}")
+                        Text("Docente: ${seleccionada.docente ?: "No informado"}")
+                    } else {
+                        Text("No hay una reserva en curso para esta sala.")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { salaSeleccionada = null }) { Text("Cerrar") }
+            }
+        )
+    }
 }
 
 private data class SalaInicioItem(
@@ -430,14 +496,17 @@ private data class SalaInicioItem(
 
 private data class SalaInicioCard(
     val sala: SalaInicioItem,
-    val ocupada: Boolean
+    val ocupada: Boolean,
+    val horario: String? = null,
+    val docente: String? = null
 )
 
 @Composable
 private fun SeccionSalasInicio(
     titulo: String,
     salas: List<SalaInicioCard>,
-    mensajeVacio: String
+    mensajeVacio: String,
+    onSalaClick: (SalaInicioCard) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -449,15 +518,29 @@ private fun SeccionSalasInicio(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 salas.forEach { item ->
+                    val oscuro = isSystemInDarkTheme()
+                    val borde = if (item.ocupada) MaterialTheme.colorScheme.error
+                    else if (oscuro) Color(0xFF66BB6A) else Color(0xFF388E3C)
+                    val fondo = if (item.ocupada) MaterialTheme.colorScheme.errorContainer
+                    else if (oscuro) Color(0xFF183A25) else Color(0xFFE2F3E7)
+                    val colorEstado = if (item.ocupada) MaterialTheme.colorScheme.onErrorContainer
+                    else if (oscuro) Color(0xFFB9F6CA) else Color(0xFF1B5E20)
                     Card(
-                        modifier = Modifier.width(278.dp),
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        modifier = Modifier.width(278.dp).clickable { onSalaClick(item) },
+                        border = BorderStroke(2.dp, borde),
+                        colors = CardDefaults.cardColors(containerColor = fondo),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
                     ) {
                         Column(
                             Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(if (item.ocupada) "Ocupada ahora" else "Disponible", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                if (item.ocupada) "Ocupada ahora" else "Disponible",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colorEstado
+                            )
                             Text(item.sala.nombre, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("Capacidad: ${if (item.sala.capacidad > 0) "${item.sala.capacidad} personas" else "por confirmar"}")
                         }
