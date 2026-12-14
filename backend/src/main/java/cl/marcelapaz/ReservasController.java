@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,7 +81,8 @@ class ReservasController {
     @GetMapping
     synchronized List<ReservaVisible> listar(@RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         boolean inspector = roles.consultar(token) == Roles.Rol.INSPECTOR;
-        return archivo.leer().stream()
+        var registros = new ArrayList<>(archivo.leer());
+        return registros.stream()
             .filter(registro -> registro.confirmada() || inspector || registro.propietario().equals(token))
             .map(registro -> {
             var reserva = registro.reserva();
@@ -97,14 +99,33 @@ class ReservasController {
     @ResponseStatus(HttpStatus.CREATED)
     synchronized Reserva crear(@RequestBody NuevaReserva entrada, @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.DOCENTE);
+        boolean[] creadaNueva = {false};
         Reserva creada = archivo.modificar(reservas -> {
+            var duplicada = reservas.stream()
+                .filter(registro -> registro.propietario().equals(token))
+                .map(Registro::reserva)
+                .filter(reserva -> mismaSolicitud(reserva, entrada))
+                .findFirst();
+            if (duplicada.isPresent()) return duplicada.get();
             var nueva = validar(UUID.randomUUID(), entrada, reservas);
             reservas.add(new Registro(nueva, token, false, false, null));
+            creadaNueva[0] = true;
             return nueva;
         });
-        notificaciones.nuevaSolicitud(creada.docenteNombre(), creada.sala(), creada.fecha(),
-            creada.inicio(), creada.fin(), creada.id());
+        if (creadaNueva[0]) {
+            notificaciones.nuevaSolicitud(creada.docenteNombre(), creada.sala(), creada.fecha(),
+                creada.inicio(), creada.fin(), creada.id());
+        }
         return creada;
+    }
+
+    private static boolean mismaSolicitud(Reserva existente, NuevaReserva entrada) {
+        if (entrada.salaId() == null || entrada.fecha() == null
+            || entrada.inicio() == null || entrada.fin() == null) return false;
+        return existente.salaId().equals(entrada.salaId())
+            && existente.fecha().equals(entrada.fecha().toString())
+            && existente.inicio().equals(entrada.inicio().format(HORA))
+            && existente.fin().equals(entrada.fin().format(HORA));
     }
 
     @PutMapping("/{id}")

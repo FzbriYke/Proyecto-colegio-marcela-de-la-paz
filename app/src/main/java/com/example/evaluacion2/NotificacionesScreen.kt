@@ -13,7 +13,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.LaunchedEffect
@@ -29,9 +28,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
-internal fun NotificacionesScreen(vm: AppViewModel, onNoLeidasChanged: (Int) -> Unit = {}) {
+internal fun NotificacionesScreen(
+    vm: AppViewModel,
+    onNoLeidasChanged: (Int) -> Unit = {},
+    onAbrirReserva: (String) -> Unit = {}
+) {
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val token = remember(rut) { vm.tokenReservas() }
     var lista by remember { mutableStateOf<List<NotificacionRemota>>(emptyList()) }
@@ -55,24 +59,19 @@ internal fun NotificacionesScreen(vm: AppViewModel, onNoLeidasChanged: (Int) -> 
         }
     }
 
-    LaunchedEffect(token) { actualizar() }
+    LaunchedEffect(token) {
+        actualizar()
+        if (token == null) return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            actualizar()
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Notificaciones", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.recargarNotificaciones { nuevas, fallo ->
-                if (nuevas != null) {
-                    lista = nuevas
-                    onNoLeidasChanged(nuevas.count { !it.leida })
-                }
-                error = fallo
-                cargando = false
-            } }) { Text("Actualizar") }
-        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (cargando) {
             CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
@@ -81,12 +80,17 @@ internal fun NotificacionesScreen(vm: AppViewModel, onNoLeidasChanged: (Int) -> 
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(lista, key = { it.id }) { aviso ->
-                    Card(Modifier.fillMaxWidth().clickable(enabled = !aviso.leida) {
-                        vm.marcarNotificacionLeida(aviso.id) { fallo ->
-                            if (fallo == null) {
-                                lista = lista.map { if (it.id == aviso.id) it.copy(leida = true) else it }
-                                onNoLeidasChanged(lista.count { !it.leida })
-                            } else error = fallo
+                    Card(Modifier.fillMaxWidth().clickable {
+                        if (!aviso.leida) {
+                            vm.marcarNotificacionLeida(aviso.id) { fallo ->
+                                if (fallo == null) {
+                                    lista = lista.map { if (it.id == aviso.id) it.copy(leida = true) else it }
+                                    onNoLeidasChanged(lista.count { !it.leida })
+                                } else error = fallo
+                            }
+                        }
+                        if (aviso.tipo == "SOLICITUD" && aviso.reservaId.isNotBlank()) {
+                            onAbrirReserva(aviso.reservaId)
                         }
                     }) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

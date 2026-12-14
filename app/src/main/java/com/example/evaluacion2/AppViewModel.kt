@@ -681,6 +681,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val anterior = solicitud?.let { dao.findById(it.id) }
                 if (solicitud != null && anterior == null) return@withTransaction "La solicitud ya no existe."
                 if (anterior?.rechazada == true) return@withTransaction "La solicitud ya fue rechazada."
+                val rutDocente = anterior?.docenteRut ?: checkNotNull(docente).rut
+                if (dao.buscarDuplicada(
+                        rutDocente, salaActual.id, fecha.toString(), horaInicio, horaFin, anterior?.id ?: 0
+                    ) != null) {
+                    return@withTransaction "Ya existe una solicitud igual para esa sala, fecha y horario."
+                }
                 if (dao.hayCruceAprobado(sala.id, fecha.toString(), horaInicio, horaFin, anterior?.id ?: 0)) {
                     return@withTransaction "La sala ya está reservada en ese bloque horario."
                 }
@@ -690,7 +696,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     salaId = salaActual.id,
                     salaNombre = salaActual.nombre,
                     docenteNombre = anterior?.docenteNombre ?: checkNotNull(docente).name,
-                    docenteRut = anterior?.docenteRut ?: checkNotNull(docente).rut,
+                    docenteRut = rutDocente,
                     horaInicio = horaInicio,
                     horaFin = horaFin,
                     fecha = fecha.toString(),

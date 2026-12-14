@@ -19,7 +19,12 @@ internal fun mostrarNotificacionLocal(context: Context, aviso: NotificacionRemot
     }
     val destino = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        putExtra("abrir_notificaciones", true)
+        if (aviso.tipo == "SOLICITUD" && aviso.reservaId.isNotBlank()) {
+            putExtra("abrir_reserva", true)
+            putExtra("reserva_id", aviso.reservaId)
+        } else {
+            putExtra("abrir_notificaciones", true)
+        }
     }
     val pendiente = PendingIntent.getActivity(
         context, aviso.id.hashCode(), destino,

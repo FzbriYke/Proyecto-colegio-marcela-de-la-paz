@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.io.IOException
 
 @Composable
@@ -64,16 +65,18 @@ internal fun CuentasScreen(vm: AppViewModel) {
         }
     }
 
-    LaunchedEffect(token) { cargarCuentas() }
+    LaunchedEffect(token) {
+        cargarCuentas()
+        if (token == null) return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            cargarCuentas()
+        }
+    }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Cuentas creadas", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                TextButton(enabled = !cargandoServidor, onClick = { scope.launch { cargarCuentas() } }) {
-                    Text("Actualizar")
-                }
-            }
+            Text("Cuentas creadas", style = MaterialTheme.typography.titleLarge)
             Button(onClick = { rutRol = "" }) { Text("Asignar rol por RUT") }
             mensaje?.let { Text(it) }
             errorServidor?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -78,7 +78,8 @@ fun SalasScreen(vm: AppViewModel) {
     val horaActual = ahora.toLocalTime().toString().take(5)
     val solicitudesPorSala = remember(solicitudes) { solicitudes.groupBy { it.salaId } }
     val salasVisibles = remember(salas, solicitudesPorSala, ahora, filtro) {
-        salas.map { sala -> sala to estadoSalaLocal(solicitudesPorSala[sala.id].orEmpty(), ahora, sala.restablecidaEn) }
+        ordenarPorNumeroDeSala(salas) { it.nombre }
+            .map { sala -> sala to estadoSalaLocal(solicitudesPorSala[sala.id].orEmpty(), ahora, sala.restablecidaEn) }
             .filter { (_, estado) -> filtro == null || filtro == estado }
     }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -335,14 +336,30 @@ private fun CrearSalaDialog(
 
 // Muestra y cancela solicitudes guardadas en este dispositivo.
 @Composable
-fun SolicitudesScreen(vm: AppViewModel) {
+fun SolicitudesScreen(vm: AppViewModel, abrirSolicitud: Int = 0) {
     val context = LocalContext.current
     val rol by vm.rolRed.collectAsStateWithLifecycle()
     val solicitudes by vm.solicitudes.collectAsStateWithLifecycle()
     val salas by vm.salas.collectAsStateWithLifecycle()
     val currentUserRut by vm.userRut.collectAsStateWithLifecycle()
+    val solicitudesOrdenadas = remember(solicitudes, rol) {
+        ordenarReservasPorFechaCercana(solicitudes, SolicitudSala::fecha, SolicitudSala::horaInicio)
+            .sortedBy { if (rol == RolRed.INSPECTOR && !it.aprobada && !it.rechazada) 0 else 1 }
+    }
     var showRequestDialog by remember { mutableStateOf(false) }
     var solicitudEditada by remember { mutableStateOf<SolicitudSala?>(null) }
+    var ultimoEventoSolicitud by rememberSaveable { mutableStateOf(0) }
+
+    LaunchedEffect(abrirSolicitud, rol, salas.size) {
+        if (abrirSolicitud > ultimoEventoSolicitud && rol == RolRed.DOCENTE) {
+            ultimoEventoSolicitud = abrirSolicitud
+            if (salas.isEmpty()) {
+                Toast.makeText(context, "Primero debes crear al menos una sala en la pestaña Salas", Toast.LENGTH_LONG).show()
+            } else {
+                showRequestDialog = true
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -389,7 +406,7 @@ fun SolicitudesScreen(vm: AppViewModel) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(solicitudes.sortedBy { rol == RolRed.INSPECTOR && (it.aprobada || it.rechazada) }, key = { it.id }) { sol ->
+                    items(solicitudesOrdenadas, key = { it.id }) { sol ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)

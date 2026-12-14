@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TableRestaurant
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,7 +58,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -112,15 +110,40 @@ private val tabs = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 // Conecta la navegación inferior con las pantallas de la sesión.
 @Composable
-fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificaciones: Int = 0) {
+fun MainScreen(
+    vm: AppViewModel,
+    onLogout: () -> Unit,
+    solicitudAbrirNotificaciones: Int = 0,
+    solicitudAbrirReserva: Int = 0,
+    reservaNotificacionId: String? = null
+) {
     val nav = rememberNavController()
     val context = LocalContext.current
     val rol by vm.rolRed.collectAsStateWithLifecycle()
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val token = remember(rut) { vm.tokenReservas() }
     var notificacionesSinLeer by remember { mutableStateOf(0) }
+    var eventoSolicitarSala by rememberSaveable { mutableStateOf(0) }
+    var eventoAbrirReserva by rememberSaveable { mutableStateOf(0) }
+    var reservaAbrirId by rememberSaveable { mutableStateOf<String?>(null) }
     val pestañas = if (rol == RolRed.INSPECTOR) tabs + Tab("cuentas", "Cuentas", Icons.Default.Person) else tabs
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
+
+    fun abrirReserva(id: String) {
+        reservaAbrirId = id
+        eventoAbrirReserva++
+        nav.navigate("reservas") {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    LaunchedEffect(solicitudAbrirReserva, reservaNotificacionId) {
+        if (solicitudAbrirReserva > 0 && !reservaNotificacionId.isNullOrBlank()) {
+            abrirReserva(reservaNotificacionId)
+        }
+    }
     LaunchedEffect(solicitudAbrirNotificaciones) {
         if (solicitudAbrirNotificaciones > 0) nav.navigate("notificaciones") { launchSingleTop = true }
     }
@@ -190,6 +213,14 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
                 InicioScreen(
                     vm = vm,
                     notificacionesSinLeer = notificacionesSinLeer,
+                    solicitarSala = {
+                        eventoSolicitarSala++
+                        nav.navigate("reservas") {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                     navegar = { destino ->
                         nav.navigate(destino) {
                             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -199,8 +230,14 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
                     }
                 )
             }
-            composable("notificaciones") { NotificacionesScreen(vm) { notificacionesSinLeer = it } }
-            composable("reservas") { ReservasScreen(vm) }
+            composable("notificaciones") {
+                NotificacionesScreen(
+                    vm,
+                    onNoLeidasChanged = { notificacionesSinLeer = it },
+                    onAbrirReserva = ::abrirReserva
+                )
+            }
+            composable("reservas") { ReservasScreen(vm, eventoSolicitarSala, eventoAbrirReserva, reservaAbrirId) }
             composable("salas") { CatalogoSalasScreen(vm) }
             composable("perfil") { ProfileScreen(vm, onLogout) }
             composable("cuentas") {
@@ -211,7 +248,12 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificacio
 }
 
 @Composable
-private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: (String) -> Unit) {
+private fun InicioScreen(
+    vm: AppViewModel,
+    notificacionesSinLeer: Int,
+    solicitarSala: () -> Unit,
+    navegar: (String) -> Unit
+) {
     val context = LocalContext.current
     val solicitarPermiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val nombre by vm.userName.collectAsStateWithLifecycle()
@@ -225,7 +267,6 @@ private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: 
     val horaActual = ahora.toLocalTime().toString().take(5)
     var salasRed by remember { mutableStateOf(emptyList<SalaRemota>()) }
     var reservasRed by remember { mutableStateOf(emptyList<ReservaRemota>()) }
-    var busqueda by rememberSaveable { mutableStateOf("") }
 
     val modoLocal by vm.modoLocal.collectAsStateWithLifecycle()
 
@@ -248,30 +289,28 @@ private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: 
             reservasRed = emptyList()
             return@LaunchedEffect
         }
-        vm.sincronizarSalasDesdeNube { }
-        try {
-            if (token != null) vm.actualizarRol(vm.consultarRol(token))
-            salasRed = RedApi.salas()
-            reservasRed = RedApi.reservas(token)
-        } catch (_: Exception) {
-            salasRed = emptyList()
-            reservasRed = emptyList()
+        while (true) {
+            vm.sincronizarSalasDesdeNube { }
+            try {
+                if (token != null) vm.actualizarRol(vm.consultarRol(token))
+                salasRed = RedApi.salas()
+                reservasRed = RedApi.reservas(token)
+            } catch (_: Exception) {
+                salasRed = emptyList()
+                reservasRed = emptyList()
+            }
+            delay(30_000)
         }
     }
 
     val salasInicio = if (salasRed.isNotEmpty()) {
-        salasRed.filter {
-            busqueda.isBlank() || it.nombre.contains(busqueda, ignoreCase = true) ||
-                it.ubicacion.contains(busqueda, ignoreCase = true)
-        }.map { sala ->
+        ordenarPorNumeroDeSala(salasRed) { it.nombre }.map { sala ->
             val local = salasLocales.firstOrNull { it.nombre.equals(sala.nombre, ignoreCase = true) }
             SalaInicioItem(sala.id, sala.nombre, sala.capacidad, sala.ubicacion, sala.id, local?.id)
         }
     } else {
-        salasLocales.filter {
-            busqueda.isBlank() || it.nombre.contains(busqueda, ignoreCase = true) ||
-                it.ubicacion.contains(busqueda, ignoreCase = true)
-        }.map { SalaInicioItem(it.id.toString(), it.nombre, it.capacidad, it.ubicacion, null, it.id) }
+        ordenarPorNumeroDeSala(salasLocales) { it.nombre }
+            .map { SalaInicioItem(it.id.toString(), it.nombre, it.capacidad, it.ubicacion, null, it.id) }
     }
     val reservasDeHoy = reservasRed.filter { it.fecha == hoy }.sortedBy { it.inicio }
     val tarjetasSalas = salasInicio.map { sala ->
@@ -323,19 +362,9 @@ private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: 
             }
         }
 
-        OutlinedTextField(
-            value = busqueda,
-            onValueChange = { busqueda = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            placeholder = { Text("Buscar sala o ubicación...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
-        )
 
         Button(
-            onClick = {
-                navegar("reservas")
-            },
+            onClick = solicitarSala,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Default.Add, contentDescription = null)
@@ -346,13 +375,13 @@ private fun InicioScreen(vm: AppViewModel, notificacionesSinLeer: Int, navegar: 
         SeccionSalasInicio(
             titulo = "Salas disponibles",
             salas = tarjetasSalas.filterNot { it.ocupada },
-            mensajeVacio = if (busqueda.isBlank()) "No hay salas disponibles ahora." else "No encontré salas disponibles para esa búsqueda."
+            mensajeVacio = "No hay salas disponibles ahora."
         )
 
         SeccionSalasInicio(
             titulo = "Salas ocupadas",
             salas = tarjetasSalas.filter { it.ocupada },
-            mensajeVacio = if (busqueda.isBlank()) "No hay salas ocupadas ahora." else "No encontré salas ocupadas para esa búsqueda."
+            mensajeVacio = "No hay salas ocupadas ahora."
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

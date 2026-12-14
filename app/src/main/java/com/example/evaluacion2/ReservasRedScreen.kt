@@ -101,11 +101,22 @@ internal fun BotonesDecisionReserva(
 
 // Elige sola entre la lista en red (con internet) y la guardada en el teléfono (sin conexión).
 @Composable
-internal fun ReservasScreen(vm: AppViewModel) {
+internal fun ReservasScreen(
+    vm: AppViewModel,
+    abrirSolicitud: Int = 0,
+    abrirReservaEvento: Int = 0,
+    reservaNotificacionId: String? = null
+) {
     val local by vm.modoLocal.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         AvisoDeConexion(vm, local)
-        if (local) SolicitudesScreen(vm) else ReservasRedScreen(vm)
+        if (local) SolicitudesScreen(vm, abrirSolicitud)
+        else ReservasRedScreen(
+            vm,
+            abrirSolicitud = abrirSolicitud,
+            abrirReservaEvento = abrirReservaEvento,
+            reservaNotificacionId = reservaNotificacionId
+        )
     }
 }
 
@@ -139,7 +150,13 @@ private fun AvisoDeConexion(vm: AppViewModel, local: Boolean) {
 
 // Gestiona el formulario por fecha y mantiene sincronizadas las listas en red.
 @Composable
-internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
+internal fun ReservasRedScreen(
+    vm: AppViewModel,
+    soloSalas: Boolean = false,
+    abrirSolicitud: Int = 0,
+    abrirReservaEvento: Int = 0,
+    reservaNotificacionId: String? = null
+) {
     val rut by vm.userRut.collectAsStateWithLifecycle()
     val nombreDocente by vm.userName.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -171,9 +188,31 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     var salaEditada by remember { mutableStateOf<SalaRemota?>(null) }
     var salaPorEliminar by remember { mutableStateOf<SalaRemota?>(null) }
     var reservaEditada by remember { mutableStateOf<ReservaRemota?>(null) }
+    var reservaParaRevisar by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorCancelar by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorRechazar by remember { mutableStateOf<ReservaRemota?>(null) }
     var motivoRechazo by rememberSaveable { mutableStateOf("") }
+    var ultimoEventoSolicitud by rememberSaveable { mutableStateOf(0) }
+    var ultimoEventoReservaAbierta by rememberSaveable { mutableStateOf(0) }
+
+    LaunchedEffect(abrirSolicitud, docente, token, soloSalas, salas.size) {
+        if (abrirSolicitud > ultimoEventoSolicitud && docente && token != null && !soloSalas && salas.isNotEmpty()) {
+            ultimoEventoSolicitud = abrirSolicitud
+            reservaEditada = null
+            mostrarFormularioReserva = true
+        }
+    }
+
+    LaunchedEffect(abrirReservaEvento, reservaNotificacionId, reservas, inspector, soloSalas) {
+        if (abrirReservaEvento > ultimoEventoReservaAbierta && inspector && !soloSalas &&
+            !reservaNotificacionId.isNullOrBlank()) {
+            val reserva = reservas.firstOrNull { it.id == reservaNotificacionId }
+            if (reserva != null) {
+                ultimoEventoReservaAbierta = abrirReservaEvento
+                if (!reserva.aprobada && !reserva.rechazada) reservaParaRevisar = reserva
+            }
+        }
+    }
 
     // Carga los dos catálogos y conserva la sala seleccionada si sigue disponible.
     suspend fun actualizar() {
@@ -181,8 +220,9 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         if (token == vm.tokenReservas()) vm.actualizarRol(rolActual)
         val nuevasSalas = RedApi.salas()
         val nuevasReservas = RedApi.reservas(token)
-        salas = nuevasSalas
-        reservas = nuevasReservas
+        salas = ordenarPorNumeroDeSala(nuevasSalas) { it.nombre }
+        reservas = ordenarReservasPorFechaCercana(nuevasReservas, ReservaRemota::fecha, ReservaRemota::inicio)
+            .sortedBy { if (rolActual == RolRed.INSPECTOR && !it.aprobada && !it.rechazada) 0 else 1 }
     }
 
     // Controla la espera y muestra los mensajes sin interrumpir la navegación.
@@ -261,10 +301,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!accesoLocal) {
                     Button(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
-                } else {
-                    OutlinedButton(enabled = !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
-                        Text("Actualizar")
-                    }
                 }
                 if (inspector) {
                     Button(enabled = accesoLocal && token != null && !cargando, onClick = {
@@ -402,11 +438,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = accesoLocal && !cargando, onClick = { scope.launch { ejecutar { actualizar() } } }) {
-                    Text("Actualizar")
-                }
-            }
             if (!accesoLocal) {
                 Text("Permite el acceso a la red local para conectar con los servicios de la escuela.")
                 TextButton(onClick = { pedirAcceso.launch(permisoRedLocal) }) { Text("Permitir red local") }
@@ -417,7 +448,6 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         item {
-            Text("Reservas", style = MaterialTheme.typography.titleLarge)
             if (docente) {
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -442,7 +472,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
         }
         if (accesoLocal && reservas.isEmpty() && !cargando && error == null) item { Text("Todavía no hay reservas.") }
         // Expone la cancelación solo cuando el servidor identifica la reserva como propia.
-        items(reservas.sortedBy { inspector && (it.aprobada || it.rechazada) }, key = { it.id }) { reserva ->
+        items(reservas, key = { it.id }) { reserva ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(reserva.sala, style = MaterialTheme.typography.titleMedium)
@@ -484,6 +514,43 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 }
             }
         }
+    }
+
+    reservaParaRevisar?.let { reserva ->
+        AlertDialog(
+            onDismissRequest = { if (!cargando) reservaParaRevisar = null },
+            title = { Text("Solicitud pendiente") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${reserva.sala} · ${reserva.fecha}")
+                    Text("${reserva.inicio.formatoHora12()} a ${reserva.fin.formatoHora12()}")
+                    reserva.docenteNombre.takeIf { it.isNotBlank() }?.let { Text("Docente: $it") }
+                    reserva.docenteRut.takeIf { it.isNotBlank() }?.let { Text("RUT: $it") }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(enabled = !cargando, onClick = {
+                        reservaParaRevisar = null
+                        motivoRechazo = ""
+                        reservaPorRechazar = reserva
+                    }) { Text("Rechazar") }
+                    Button(enabled = !cargando && token != null, onClick = {
+                        val tokenActual = token ?: return@Button
+                        scope.launch {
+                            ejecutar {
+                                RedApi.resolverReserva(reserva.id, true, tokenActual)
+                                reservaParaRevisar = null
+                                actualizar()
+                            }
+                        }
+                    }) { Text("Aceptar") }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !cargando, onClick = { reservaParaRevisar = null }) { Text("Cerrar") }
+            }
+        )
     }
 
     reservaPorRechazar?.let { reserva ->

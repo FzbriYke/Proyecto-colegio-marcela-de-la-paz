@@ -148,6 +148,15 @@ interface SolicitudDao {
     """)
     suspend fun pendientesDeSubida(rut: String): List<SolicitudSala>
 
+    @Query("""
+        SELECT * FROM solicitudes
+        WHERE docenteRut = :rut AND salaId = :salaId AND fecha = :fecha
+            AND horaInicio = :inicio AND horaFin = :fin AND rechazada = 0
+            AND (:excluirId = 0 OR id != :excluirId)
+        LIMIT 1
+    """)
+    suspend fun buscarDuplicada(rut: String, salaId: Int, fecha: String, inicio: String, fin: String, excluirId: Int): SolicitudSala?
+
     @Query("SELECT * FROM solicitudes WHERE salaId = :salaId AND aprobada = 1")
     suspend fun aprobadasPorSala(salaId: Int): List<SolicitudSala>
 

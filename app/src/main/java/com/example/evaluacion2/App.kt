@@ -19,7 +19,12 @@ import androidx.navigation.compose.rememberNavController
 
 // Espera a Room y a la sesión guardada antes de elegir la pantalla inicial.
 @Composable
-fun App(vm: AppViewModel, solicitudAbrirNotificaciones: Int = 0) {
+fun App(
+    vm: AppViewModel,
+    solicitudAbrirNotificaciones: Int = 0,
+    solicitudAbrirReserva: Int = 0,
+    reservaNotificacionId: String? = null
+) {
     val start by vm.startRoute.collectAsStateWithLifecycle()
     val startRoute = start
 
@@ -28,13 +33,19 @@ fun App(vm: AppViewModel, solicitudAbrirNotificaciones: Int = 0) {
             CircularProgressIndicator()
         }
     } else {
-        AppNavigation(vm, startRoute, solicitudAbrirNotificaciones)
+        AppNavigation(vm, startRoute, solicitudAbrirNotificaciones, solicitudAbrirReserva, reservaNotificacionId)
     }
 }
 
 // Define las rutas de ingreso, registro, bienvenida e inicio.
 @Composable
-private fun AppNavigation(vm: AppViewModel, startRoute: String, solicitudAbrirNotificaciones: Int) {
+private fun AppNavigation(
+    vm: AppViewModel,
+    startRoute: String,
+    solicitudAbrirNotificaciones: Int,
+    solicitudAbrirReserva: Int,
+    reservaNotificacionId: String?
+) {
     val nav = rememberNavController()
     val context = LocalContext.current
 
@@ -69,7 +80,9 @@ private fun AppNavigation(vm: AppViewModel, startRoute: String, solicitudAbrirNo
                 vm.logout()
                 Toast.makeText(context, "Sesión cerrada", Toast.LENGTH_SHORT).show()
                 nav.navigate("login") { popUpTo(0) }
-            }, solicitudAbrirNotificaciones = solicitudAbrirNotificaciones)
+            }, solicitudAbrirNotificaciones = solicitudAbrirNotificaciones,
+                solicitudAbrirReserva = solicitudAbrirReserva,
+                reservaNotificacionId = reservaNotificacionId)
         }
     }
 }

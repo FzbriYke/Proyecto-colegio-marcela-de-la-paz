@@ -7,6 +7,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
@@ -36,6 +37,30 @@ internal fun LocalDateTime.etiquetaHoraEscuela(): String =
 internal fun String.formatoHora12(): String = runCatching {
     LocalTime.parse(this).format(DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US))
 }.getOrDefault(this)
+
+private val numeroEnNombreSala = Regex("\\d+")
+
+internal fun <T> ordenarPorNumeroDeSala(elementos: List<T>, nombre: (T) -> String): List<T> =
+    elementos.sortedWith(compareBy<T>(
+        { numeroEnNombreSala.find(nombre(it))?.value?.toLongOrNull() ?: Long.MAX_VALUE },
+        { nombre(it).lowercase(java.util.Locale.ROOT) }
+    ))
+
+internal fun <T> ordenarReservasPorFechaCercana(
+    reservas: List<T>,
+    fecha: (T) -> String,
+    inicio: (T) -> String
+): List<T> {
+    val hoy = horaEscuela().toLocalDate()
+    fun diasHasta(elemento: T): Long? = runCatching {
+        ChronoUnit.DAYS.between(hoy, LocalDate.parse(fecha(elemento)))
+    }.getOrNull()
+    return reservas.sortedWith(compareBy<T>(
+        { elemento -> diasHasta(elemento)?.let { if (it >= 0) 0 else 1 } ?: 2 },
+        { elemento -> diasHasta(elemento)?.let { if (it >= 0) it else -it } ?: Long.MAX_VALUE },
+        { elemento -> inicio(elemento) }
+    ))
+}
 
 internal enum class EstadoSalaLocal(val filtro: String, val etiqueta: String) {
     DISPONIBLE("Disponibles", "Disponible"),
