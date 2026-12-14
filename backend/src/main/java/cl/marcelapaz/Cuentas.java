@@ -87,6 +87,13 @@ class Cuentas {
             .toList();
     }
 
+    List<UUID> tokensDeInspectores() {
+        return archivo.leer().stream()
+            .filter(cuenta -> roles.consultar(cuenta.token()) == Roles.Rol.INSPECTOR)
+            .map(Cuenta::token)
+            .toList();
+    }
+
     // El Inspector cambia el rol escribiendo el RUT de la persona, sin pegar credenciales.
     void asignarPorRut(UUID inspector, String rut, Roles.Rol rol) {
         roles.exigir(inspector, Roles.Rol.INSPECTOR);

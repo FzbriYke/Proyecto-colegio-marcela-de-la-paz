@@ -13,6 +13,7 @@ El catálogo local predefinido incluye 12 aulas numeradas para la app, dos salas
 | Android, Kotlin y Jetpack Compose | Interfaz, cuenta local, validación y consumo HTTP | Room, archivos internos y preferencias |
 | Servicio de salas, Spring Boot | Catálogo de salas con nombre único y capacidad positiva | `datos/salas.json` |
 | Servicio de reservas, Spring Boot | Verificación de sala por HTTP, control de cruces y cancelación por propietario | `datos/reservas.json` |
+| Servicio de notificaciones, Spring Boot | Guarda la bandeja de avisos de cada cuenta | PostgreSQL de Neon |
 
 Cada microservicio corre en su propio proceso, con un perfil de Spring y un puerto diferente. El servicio de reservas consulta al de salas antes de guardar cada solicitud. Para la demostración académica, cada servicio usa un archivo JSON persistente con escritura atómica y una instancia por servicio. Se inicia en la interfaz de loopback. La autenticación de cuentas es local y el token de cancelación es una credencial de demostración. Esta configuración está diseñada para un emulador o entorno de pruebas controlado.
 
@@ -32,6 +33,10 @@ El despliegue ejecuta los módulos de salas y reservas en un solo servicio HTTPS
 
 4. Cuando Render muestre el servicio activo, abre `/api/health` en su URL HTTPS para comprobar el arranque. Abre también `/api/salas` y `/api/reservas` para verificar la lectura en Neon. Las colecciones de una base nueva empiezan vacías.
 5. En Android Studio añade `apiUrl=https://TU-SERVICIO.onrender.com` al archivo local `local.properties` y vuelve a compilar. También puedes pasar la URL a Gradle con `-PapiUrl=https://TU-SERVICIO.onrender.com`. Android se conecta a Render por HTTPS y el backend se conecta a Neon.
+
+## Notificaciones
+
+La campana de Inicio abre la bandeja de **Notificaciones**. El backend guarda los avisos en Neon cuando un docente envía una solicitud y cuando un inspector la acepta o rechaza. La app revisa los avisos cada 30 segundos mientras está abierta y muestra una notificación de Android al detectar una nueva. Android 13 o posterior solicita permiso la primera vez que se abre Inicio. Este modo sencillo no necesita Firebase; los avisos del sistema Android no llegan mientras la app está completamente cerrada.
 
 ## Inicio rápido en Windows
 
@@ -100,6 +105,8 @@ El script `backend/asignar-rol.ps1` sigue disponible para asignar roles por cred
 | `PUT /api/reservas/{id}/aprobar` | 8082 | Confirma una solicitud pendiente si el bloque está libre. Requiere rol inspector. |
 | `PUT /api/reservas/{id}/rechazar` | 8082 | Rechaza una solicitud pendiente y conserva el resultado para su propietario. Requiere rol inspector. |
 | `DELETE /api/reservas/{id}` | 8082 | Inspector puede cancelar cualquier reserva. Docente puede cancelar la propia. Retorna 204 o 404. |
+| `GET /api/notificaciones` | 8082 | Bandeja de avisos de la cuenta identificada por `X-Reserva-Token`. |
+| `PUT /api/notificaciones/{id}/leida` | 8082 | Marca como leído un aviso propio. |
 
 ## Pruebas y compilación
 

@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
+import android.Manifest
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -89,6 +90,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import java.io.IOException
 
 private data class Tab(
@@ -108,12 +110,39 @@ private val tabs = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 // Conecta la navegación inferior con las pantallas de la sesión.
 @Composable
-fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
+fun MainScreen(vm: AppViewModel, onLogout: () -> Unit, solicitudAbrirNotificaciones: Int = 0) {
     val nav = rememberNavController()
+    val context = LocalContext.current
     val rol by vm.rolRed.collectAsStateWithLifecycle()
+    val rut by vm.userRut.collectAsStateWithLifecycle()
+    val token = remember(rut) { vm.tokenReservas() }
     val pestañas = if (rol == RolRed.INSPECTOR) tabs + Tab("cuentas", "Cuentas", Icons.Default.Person) else tabs
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
-    val title = pestañas.firstOrNull { it.route == route }?.label ?: ""
+    LaunchedEffect(solicitudAbrirNotificaciones) {
+        if (solicitudAbrirNotificaciones > 0) nav.navigate("notificaciones") { launchSingleTop = true }
+    }
+    LaunchedEffect(token) {
+        if (token == null) return@LaunchedEffect
+        val prefs = context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE)
+        val claveIds = "notificaciones_vistas_$token"
+        var conocidas = prefs.getStringSet(claveIds, emptySet()).orEmpty().toMutableSet()
+        var primeraConsulta = true
+        while (true) {
+            try {
+                val avisos = RedApi.notificaciones(token)
+                if (!primeraConsulta) {
+                    avisos.filterNot { it.id in conocidas }.forEach { mostrarNotificacionLocal(context, it) }
+                }
+                conocidas = avisos.take(250).map { it.id }.toMutableSet()
+                prefs.edit().putStringSet(claveIds, HashSet(conocidas)).apply()
+                primeraConsulta = false
+            } catch (_: Exception) {
+                // Se reintenta en el próximo ciclo; la bandeja conserva los avisos en el servidor.
+            }
+            delay(30_000)
+        }
+    }
+    val title = pestañas.firstOrNull { it.route == route }?.label ?: if (route == "notificaciones") "Notificaciones" else ""
 
     Scaffold(
         topBar = {
@@ -165,6 +194,7 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
                     }
                 )
             }
+            composable("notificaciones") { NotificacionesScreen(vm) }
             composable("reservas") { ReservasScreen(vm) }
             composable("salas") { CatalogoSalasScreen(vm) }
             composable("perfil") { ProfileScreen(vm, onLogout) }
@@ -177,6 +207,8 @@ fun MainScreen(vm: AppViewModel, onLogout: () -> Unit) {
 
 @Composable
 private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
+    val context = LocalContext.current
+    val solicitarPermiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val nombre by vm.userName.collectAsStateWithLifecycle()
     val rol by vm.rolRed.collectAsStateWithLifecycle()
     val salasLocales by vm.salas.collectAsStateWithLifecycle()
@@ -191,6 +223,18 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
     var busqueda by rememberSaveable { mutableStateOf("") }
 
     val modoLocal by vm.modoLocal.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE)
+                .getBoolean("notificaciones_permiso_solicitado", false)
+        ) {
+            context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean("notificaciones_permiso_solicitado", true).apply()
+            solicitarPermiso.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     // Sin conexión se usan las salas guardadas; al volver internet se consulta de nuevo el servidor.
     LaunchedEffect(rut, modoLocal) {
@@ -264,9 +308,9 @@ private fun InicioScreen(vm: AppViewModel, navegar: (String) -> Unit) {
                 )
             }
             IconButton(onClick = {
-                navegar("reservas")
+                navegar("notificaciones")
             }) {
-                Icon(Icons.Default.Notifications, contentDescription = "Ver solicitudes")
+                Icon(Icons.Default.Notifications, contentDescription = "Ver notificaciones")
             }
         }
 

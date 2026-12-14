@@ -54,9 +54,12 @@ class ReservasController {
     private final ColeccionJson<Registro> archivo;
     private final RestClient salas;
     private final Roles roles;
+    private final Notificaciones notificaciones;
 
-    ReservasController(@Value("${app.salas-url}") String salasUrl, Almacenes almacenes, Roles roles) {
+    ReservasController(@Value("${app.salas-url}") String salasUrl, Almacenes almacenes, Roles roles,
+                       Notificaciones notificaciones) {
         this.roles = roles;
+        this.notificaciones = notificaciones;
         archivo = almacenes.coleccion("reservas", Registro[].class);
         var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         var factory = new JdkClientHttpRequestFactory(http);
@@ -85,11 +88,14 @@ class ReservasController {
     @ResponseStatus(HttpStatus.CREATED)
     synchronized Reserva crear(@RequestBody NuevaReserva entrada, @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.DOCENTE);
-        return archivo.modificar(reservas -> {
+        Reserva creada = archivo.modificar(reservas -> {
             var nueva = validar(UUID.randomUUID(), entrada, reservas);
             reservas.add(new Registro(nueva, token, false, false));
             return nueva;
         });
+        notificaciones.nuevaSolicitud(creada.docenteNombre(), creada.sala(), creada.fecha(),
+            creada.inicio(), creada.fin(), creada.id());
+        return creada;
     }
 
     @PutMapping("/{id}")
@@ -113,6 +119,7 @@ class ReservasController {
     synchronized void aprobar(@PathVariable UUID id,
                               @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
+        Registro[] aprobada = new Registro[1];
         archivo.modificar(reservas -> {
             var registro = buscar(id, reservas);
             if (registro.fueRechazada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La solicitud ya fue rechazada");
@@ -123,8 +130,14 @@ class ReservasController {
                 reserva.docenteNombre(), reserva.docenteRut());
             validar(id, entrada, reservas);
             reservas.set(reservas.indexOf(registro), new Registro(reserva, registro.propietario(), true, false));
+            aprobada[0] = registro;
             return null;
         });
+        if (aprobada[0] != null) {
+            var reserva = aprobada[0].reserva();
+            notificaciones.respuestaReserva(aprobada[0].propietario(), true, reserva.sala(), reserva.fecha(),
+                reserva.inicio(), reserva.fin(), reserva.id());
+        }
     }
 
     @PutMapping("/{id}/rechazar")
@@ -132,14 +145,21 @@ class ReservasController {
     synchronized void rechazar(@PathVariable UUID id,
                                @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
         roles.exigir(token, Roles.Rol.INSPECTOR);
+        Registro[] rechazada = new Registro[1];
         archivo.modificar(reservas -> {
             var registro = buscar(id, reservas);
             if (registro.confirmada()) throw new ResponseStatusException(HttpStatus.CONFLICT, "La reserva ya está aprobada");
             if (!registro.fueRechazada()) {
                 reservas.set(reservas.indexOf(registro), new Registro(registro.reserva(), registro.propietario(), false, true));
+                rechazada[0] = registro;
             }
             return null;
         });
+        if (rechazada[0] != null) {
+            var reserva = rechazada[0].reserva();
+            notificaciones.respuestaReserva(rechazada[0].propietario(), false, reserva.sala(), reserva.fecha(),
+                reserva.inicio(), reserva.fin(), reserva.id());
+        }
     }
 
     private Registro buscar(UUID id, List<Registro> reservas) {

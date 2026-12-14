@@ -26,6 +26,10 @@ internal data class ReservaRemota(
     val docenteRut: String
 )
 internal data class CuentaRemota(val rut: String, val nombre: String, val correo: String, val rol: RolRed)
+internal data class NotificacionRemota(
+    val id: String, val titulo: String, val mensaje: String, val tipo: String,
+    val reservaId: String, val creadoEn: String, val leida: Boolean
+)
 
 // Centraliza las URL y convierte las respuestas JSON en datos para Compose.
 internal enum class RolRed { DOCENTE, INSPECTOR, SIN_ROL }
@@ -103,6 +107,16 @@ internal object RedApi {
             it.getString("inicio"), it.getString("fin"), it.getBoolean("propia"),
             it.optBoolean("aprobada", true), it.optBoolean("rechazada"),
             it.optString("docenteNombre", ""), it.optString("docenteRut", ""))
+    }
+
+    suspend fun notificaciones(token: String): List<NotificacionRemota> =
+        array(BuildConfig.RESERVAS_URL + "/api/notificaciones", token).map {
+            NotificacionRemota(it.getString("id"), it.getString("titulo"), it.getString("mensaje"),
+                it.getString("tipo"), it.optString("reservaId", ""), it.getString("creadoEn"), it.getBoolean("leida"))
+        }
+
+    suspend fun marcarNotificacionLeida(id: String, token: String) {
+        request(BuildConfig.RESERVAS_URL + "/api/notificaciones/$id/leida", "PUT", token = token)
     }
 
     // Envía el alta o la edición con la credencial del inspector.

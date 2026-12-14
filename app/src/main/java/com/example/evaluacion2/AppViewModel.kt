@@ -279,6 +279,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal fun recargarNotificaciones(onResult: (List<NotificacionRemota>?, String?) -> Unit) {
+        viewModelScope.launch {
+            val token = tokenReservas()
+            if (token == null) {
+                onResult(null, "Inicia sesión para consultar tus notificaciones.")
+                return@launch
+            }
+            try {
+                onResult(RedApi.notificaciones(token), null)
+            } catch (e: Exception) {
+                onResult(null, e.message ?: "No se pudieron cargar las notificaciones.")
+            }
+        }
+    }
+
+    internal fun marcarNotificacionLeida(id: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val token = tokenReservas()
+            if (token == null) {
+                onResult("Inicia sesión para actualizar la notificación.")
+                return@launch
+            }
+            try {
+                RedApi.marcarNotificacionLeida(id, token)
+                onResult(null)
+            } catch (e: Exception) {
+                onResult(e.message ?: "No se pudo actualizar la notificación.")
+            }
+        }
+    }
+
     // Consulta el rol al servidor y lo guarda. Si el servidor no responde, devuelve el último rol conocido.
     internal suspend fun consultarRol(token: String): RolRed {
         val id = prefs.getInt("userId", -1)

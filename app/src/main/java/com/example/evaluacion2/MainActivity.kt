@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -15,8 +18,11 @@ import com.example.evaluacion2.ui.theme.Evaluacion2Theme
 
 // Punto de entrada de Android. Crea la interfaz Compose con el ViewModel compartido.
 class MainActivity : ComponentActivity() {
+    private var solicitudAbrirNotificaciones by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("abrir_notificaciones", false)) solicitudAbrirNotificaciones++
         enableEdgeToEdge()
         setContent {
             Evaluacion2Theme {
@@ -25,10 +31,16 @@ class MainActivity : ComponentActivity() {
                         Modifier.fillMaxSize().safeDrawingPadding().imePadding()
                     ) {
                         val vm: AppViewModel = viewModel()
-                        App(vm)
+                        App(vm, solicitudAbrirNotificaciones = solicitudAbrirNotificaciones)
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("abrir_notificaciones", false)) solicitudAbrirNotificaciones++
     }
 }
