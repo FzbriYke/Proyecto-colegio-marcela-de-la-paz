@@ -126,6 +126,11 @@ internal object RedApi {
         request(BuildConfig.SALAS_URL + ruta, if (id == null) "POST" else "PUT",
             JSONObject().put("nombre", nombre).put("capacidad", capacidad).put("ubicacion", ubicacion), token)
     }
+
+    suspend fun eliminarSala(id: String, token: String) {
+        request(BuildConfig.SALAS_URL + "/api/salas/$id", "DELETE", token = token)
+    }
+
     // Envía el identificador de sala, la fecha y el bloque al servicio de reservas.
     suspend fun reservar(
         salaId: String,

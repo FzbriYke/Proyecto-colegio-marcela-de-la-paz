@@ -83,6 +83,7 @@ fun SalasScreen(vm: AppViewModel) {
     }
     var showCreateDialog by remember { mutableStateOf(false) }
     var salaEditada by remember { mutableStateOf<Sala?>(null) }
+    var salaPorEliminar by remember { mutableStateOf<Sala?>(null) }
     LaunchedEffect(Unit) { vm.sincronizarSalasDesdeNube { } }
 
     Column(
@@ -105,7 +106,7 @@ fun SalasScreen(vm: AppViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(selected = filtro == null, onClick = { filtro = null }, label = { Text("Todas") })
-            EstadoSalaLocal.entries.forEach { estado ->
+            EstadoSalaLocal.entries.filter { it != EstadoSalaLocal.TERMINADA }.forEach { estado ->
                 FilterChip(selected = filtro == estado, onClick = { filtro = estado }, label = { Text(estado.filtro) })
             }
         }
@@ -185,8 +186,7 @@ fun SalasScreen(vm: AppViewModel) {
                                 Icon(Icons.Default.Edit, contentDescription = "Editar sala")
                             }
                             if (rol == RolRed.INSPECTOR) IconButton(onClick = {
-                                vm.eliminarSala(sala)
-                                Toast.makeText(context, "Sala eliminada", Toast.LENGTH_SHORT).show()
+                                salaPorEliminar = sala
                             }) {
                                 Icon(
                                     Icons.Default.Delete,
@@ -225,6 +225,21 @@ fun SalasScreen(vm: AppViewModel) {
                     }
                 }
             }
+        )
+    }
+    salaPorEliminar?.let { sala ->
+        AlertDialog(
+            onDismissRequest = { salaPorEliminar = null },
+            title = { Text("Eliminar sala") },
+            text = { Text("¿Quieres eliminar ${sala.nombre} del catálogo?") },
+            confirmButton = {
+                Button(onClick = {
+                    vm.eliminarSala(sala)
+                    salaPorEliminar = null
+                    Toast.makeText(context, "Sala eliminada", Toast.LENGTH_SHORT).show()
+                }) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { salaPorEliminar = null }) { Text("Cancelar") } }
         )
     }
 }

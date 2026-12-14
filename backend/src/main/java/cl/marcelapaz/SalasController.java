@@ -84,6 +84,17 @@ class SalasController {
         });
     }
 
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    synchronized void eliminar(@PathVariable UUID id,
+                               @RequestHeader(value = "X-Reserva-Token", required = false) UUID token) {
+        roles.exigir(token, Roles.Rol.INSPECTOR);
+        archivo.modificar(salas -> {
+            salas.remove(buscar(id, salas));
+            return null;
+        });
+    }
+
     private Sala validar(UUID id, NuevaSala entrada, List<Sala> salas) {
         String nombre = entrada.nombre() == null ? "" : entrada.nombre().strip();
         String ubicacion = entrada.ubicacion() == null ? "" : entrada.ubicacion().strip();

@@ -18,6 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -167,6 +169,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
     var mostrarSala by remember { mutableStateOf(false) }
     var mostrarFormularioReserva by remember { mutableStateOf(false) }
     var salaEditada by remember { mutableStateOf<SalaRemota?>(null) }
+    var salaPorEliminar by remember { mutableStateOf<SalaRemota?>(null) }
     var reservaEditada by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorCancelar by remember { mutableStateOf<ReservaRemota?>(null) }
     var reservaPorRechazar by remember { mutableStateOf<ReservaRemota?>(null) }
@@ -244,7 +247,7 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(selected = filtroSalas == null, onClick = { filtroSalas = null }, label = { Text("Todas") })
-                EstadoSalaLocal.entries.forEach { estado ->
+                EstadoSalaLocal.entries.filter { it != EstadoSalaLocal.TERMINADA }.forEach { estado ->
                     FilterChip(
                         selected = filtroSalas == estado,
                         onClick = { filtroSalas = estado },
@@ -339,6 +342,18 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                if (inspector) {
+                                    IconButton(enabled = !cargando, onClick = {
+                                        salaEditada = sala
+                                        mostrarSala = true
+                                    }) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Editar sala ${sala.nombre}")
+                                    }
+                                    IconButton(enabled = !cargando, onClick = { salaPorEliminar = sala }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Eliminar sala ${sala.nombre}",
+                                            tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                             }
                         }
                     }
@@ -355,6 +370,28 @@ internal fun ReservasRedScreen(vm: AppViewModel, soloSalas: Boolean = false) {
                     }
                 }
             })
+        }
+        salaPorEliminar?.let { sala ->
+            AlertDialog(
+                onDismissRequest = { if (!cargando) salaPorEliminar = null },
+                title = { Text("Eliminar sala") },
+                text = { Text("¿Quieres eliminar ${sala.nombre} del catálogo?") },
+                confirmButton = {
+                    Button(enabled = !cargando, onClick = {
+                        scope.launch {
+                            ejecutar {
+                                RedApi.eliminarSala(sala.id, token ?: return@ejecutar)
+                                salaPorEliminar = null
+                                if (salaEditada?.id == sala.id) salaEditada = null
+                                actualizar()
+                            }
+                        }
+                    }) { Text("Eliminar") }
+                },
+                dismissButton = {
+                    TextButton(enabled = !cargando, onClick = { salaPorEliminar = null }) { Text("Cancelar") }
+                }
+            )
         }
         return
     }
