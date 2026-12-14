@@ -16,7 +16,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.server.ResponseStatusException;
-
+import org.springframework.beans.factory.annotation.Autowired;
 @Profile("reservas")
 @RestController
 // Publica el calendario compartido desde el perfil reservas.
@@ -56,6 +56,7 @@ class ReservasController {
     private final Roles roles;
     private final Notificaciones notificaciones;
 
+    @Autowired
     ReservasController(@Value("${app.salas-url}") String salasUrl, Almacenes almacenes, Roles roles,
                        Notificaciones notificaciones) {
         this.roles = roles;
@@ -65,6 +66,10 @@ class ReservasController {
         var factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(4));
         salas = RestClient.builder().baseUrl(salasUrl).requestFactory(factory).build();
+    }
+    ReservasController(String salasUrl, Almacenes almacenes, Roles roles) {
+        this(salasUrl, almacenes, roles,
+                new Notificaciones(almacenes, roles, new Cuentas(almacenes, roles)));
     }
 
     // Muestra los bloques y marca como propios los que coinciden con la cabecera del usuario.
