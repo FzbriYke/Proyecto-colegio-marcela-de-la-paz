@@ -152,17 +152,17 @@ fun MainScreen(
         val prefs = context.getSharedPreferences("session", android.content.Context.MODE_PRIVATE)
         val claveIds = "notificaciones_vistas_$token"
         var conocidas = prefs.getStringSet(claveIds, emptySet()).orEmpty().toMutableSet()
-        var primeraConsulta = true
         while (true) {
             try {
                 val avisos = RedApi.notificaciones(token)
                 notificacionesSinLeer = avisos.count { !it.leida }
-                if (!primeraConsulta) {
-                    avisos.filterNot { it.id in conocidas }.forEach { mostrarNotificacionLocal(context, it) }
-                }
+                // Al volver a abrir la app, también muestra avisos sin leer que llegaron
+                // mientras el Inspector no la tenía abierta. La consulta inicial no debe
+                // descartarlos: el servidor conserva el estado de leída.
+                avisos.filter { !it.leida && it.id !in conocidas }
+                    .forEach { mostrarNotificacionLocal(context, it) }
                 conocidas = avisos.take(250).map { it.id }.toMutableSet()
                 prefs.edit().putStringSet(claveIds, HashSet(conocidas)).apply()
-                primeraConsulta = false
             } catch (_: Exception) {
                 // Se reintenta en el próximo ciclo; la bandeja conserva los avisos en el servidor.
             }
